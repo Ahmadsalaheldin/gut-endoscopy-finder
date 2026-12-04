@@ -78,7 +78,8 @@ Save every figure to `results/` as a PNG and every table as CSV, with clear name
 ```
 data/        (not committed)
 src/         download_*.py, count_classes.py, clean_data.py, make_splits.py,
-             data.py, models_cls.py, svm_baseline.py, train_cnn.py, evaluate.py, gradcam.py, models_seg.py
+             data.py, models_cls.py, svm_baseline.py, train_cnn.py, evaluate.py, gradcam.py, show_overlay_mask.py,
+             data_seg.py, models_seg.py, train_seg.py, evaluate_seg.py
 notebooks/   Colab notebooks
 app/         app.py (Gradio), weights/
 results/     tables and figures

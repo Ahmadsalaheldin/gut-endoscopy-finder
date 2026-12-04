@@ -9,6 +9,7 @@ pandas           # tables: class counts, splits, results saved as CSV
 matplotlib       # plots: bar charts, loss curves, confusion matrices
 scikit-learn     # SVM model, data splits, metrics (F1, ROC-AUC, confusion matrix)
 scikit-image     # HOG shape features for the SVM baseline
+segmentation-models-pytorch  # Part B: U-Net with a pretrained ResNet34 encoder
 Pillow           # open, check and resize image files
 huggingface_hub  # download HyperKvasir from Hugging Face
 gdown            # download Kvasir-Capsule from Google Drive
