@@ -1,9 +1,10 @@
 # Make ONE split table for the whole project: every image gets train, val, test, or test-only.
 # Rules: fixed seed; HyperKvasir near-duplicate groups stay together and are split class by class;
-# Kvasir-Capsule is split by video; a polyp image and its segmentation copy share one split;
+# Kvasir-Capsule is split by video (every class gets a video in train, val and test); a polyp image and its segmentation copy share one split;
 # Kvasir-Capsule Polyp and KvasirCapsule-SEG images are test-only.
 # Reads results/clean_images.csv (made by clean_data.py).
-# Writes results/splits.csv, results/split_counts.csv, results/split_counts.png
+# Writes results/splits.csv, results/split_counts.csv, results/split_counts.png,
+#        results/split_videos_per_class.csv
 # Run:  python src/make_splits.py
 # Research project only, not a diagnostic tool.
 
@@ -37,17 +38,30 @@ group_split = groups.groupby("cls", group_keys=False)["images"].apply(cut)
 data.loc[hyper.index, "split"] = hyper["group"].map(group_split)
 
 # Step 2: Kvasir-Capsule: split whole videos, so frames of one video never sit in two splits.
-# Try seeds until every class has frames in train, val and test.
 capsule = data[(data["dataset"] == "kvasir_capsule") & ~data["test_only"]]
-videos = capsule.groupby("video").size()        # number of frames per video
-for seed in range(SEED, SEED + 1000):
-    video_split = cut(videos.sample(frac=1, random_state=seed))
-    splits_per_class = capsule["video"].map(video_split).groupby(capsule["class"]).nunique()
-    if (splits_per_class == 3).all():
-        break
-print("Kvasir-Capsule video split uses seed", seed)
-if not (splits_per_class == 3).all():
-    print("WARNING: missing from at least one split:", list(splits_per_class[splits_per_class < 3].index))
+frames = capsule.groupby("video").size()                       # number of frames per video
+videos_of = capsule.groupby("class")["video"].apply(set)       # the videos each class appears in
+order = list(frames.sample(frac=1, random_state=SEED).index)   # all videos in a fixed random order
+video_split = {}                                               # video -> split
+
+# 2a: rarest class first: give every class one video in test, one in val and one in train
+for cls in videos_of.map(len).sort_values(kind="stable").index:
+    for split in ["test", "val", "train"]:
+        if any(video_split.get(v) == split for v in videos_of[cls]):
+            continue                                           # this class already has a video in this split
+        free = [v for v in order if v in videos_of[cls] and v not in video_split]
+        if free:
+            video_split[free[0]] = split                       # first free video of this class
+        else:
+            print(f"WARNING: {cls} has no free video left for {split}")
+
+# 2b: every other video goes to the split that is furthest below its 70/15/15 share of frames
+TARGET = {"train": 0.70, "val": 0.15, "test": 0.15}
+for v in order:
+    if v in video_split:
+        continue
+    done = {s: frames[[u for u in video_split if video_split[u] == s]].sum() for s in TARGET}
+    video_split[v] = max(TARGET, key=lambda s: TARGET[s] * frames.sum() - done[s])
 data.loc[capsule.index, "split"] = capsule["video"].map(video_split)
 
 # Step 3: Kvasir-Capsule Polyp and KvasirCapsule-SEG: only ever used for testing
@@ -56,6 +70,18 @@ data.loc[data["test_only"], "split"] = "test-only"
 # Step 4: leakage check: one image (ID) must have the same split everywhere
 leaks = (data.groupby("id")["split"].nunique() > 1).sum()
 print("Images with more than one split (must be 0):", leaks)
+
+# Step 4b: Kvasir-Capsule videos per class per split (every class needs at least 1 in each)
+kc = data.loc[capsule.index]
+videos_table = (kc.groupby(["class", "split"])["video"].nunique().unstack(fill_value=0)
+                .reindex(columns=["train", "val", "test"], fill_value=0))
+videos_table.to_csv(RESULTS / "split_videos_per_class.csv")
+print("Kvasir-Capsule: videos per class per split")
+print(videos_table.to_string())
+print("Kvasir-Capsule share of frames per split:", kc["split"].value_counts(normalize=True).round(3).to_dict())
+missing = videos_table[(videos_table == 0).any(axis=1)]
+if len(missing) > 0:
+    print("WARNING: these classes have no video in at least one split:", list(missing.index))
 
 # Step 5: save the split table, used by every later script
 data[["id", "dataset", "part", "class", "video", "split"]].to_csv(RESULTS / "splits.csv", index=False)

@@ -4,7 +4,7 @@ University ML project, shown to a doctor. Goal: classify gastrointestinal findin
 
 ## Rules for working on this project
 - The student must be able to explain every line in a presentation. Keep code short, simple, and commented. No clever tricks.
-- One small step at a time. After each step, show the result and wait.
+- Work in bigger steps. Ask only when a real decision is needed. Keep explanations to 3 short lines.
 - Never fake or round up results. Report real numbers, including failures.
 - Research project only, not a diagnostic tool. Every page and report carries that disclaimer.
 - Python and PyTorch. Training runs on a GPU (Colab T4, or the laptop if it has an NVIDIA GPU: check first).
@@ -37,10 +37,10 @@ Overlapping classes between the two datasets: Polyp and Pylorus. Others have dif
 - **HyperKvasir, 6 classes:** polyps, pylorus, cecum, z-line, esophagitis (esophagitis-a + esophagitis-b-d merged), ulcerative-colitis (all 6 grades merged; we detect the disease, we do not grade it). All other classes dropped: dye (shortcut), bowel-prep ratings, camera views, impacted stool, too few images (barretts, hemorrhoids, ileum).
 - **Kvasir-Capsule classes:** Normal clean mucosa, Ileocecal valve, Pylorus, Angiectasia, Ulcer, Erosion, Blood - fresh, Foreign body, Lymphangiectasia, plus any other real-finding class (not a quality label like Reduced mucosal view) with at least 100 images from at least 3 different videos. Video ID = the part of the file name before `_` (e.g. `131368cc17e44240_28955.jpg` is video `131368cc17e44240`). Polyp (55) is test-only.
 - **Normal clean mucosa:** reduced to about 3,000 frames, the same number from every video (fixed seed).
-- **Splits:** one `results/splits.csv` for the whole project, 70/15/15, fixed seed 42. HyperKvasir near-duplicate groups (same average hash) stay in one split. Kvasir-Capsule is split by video. A HyperKvasir polyp image and its segmentation copy share one ID and one split, so Part B uses the same 70/15/15 split (not 800/100/100). Kvasir-Capsule Polyp and the 55 KvasirCapsule-SEG images (the same pictures) are test-only: no model ever trains on them.
+- **Splits:** one `results/splits.csv` for the whole project, 70/15/15, fixed seed 42. HyperKvasir near-duplicate groups (same average hash) stay in one split. Kvasir-Capsule is split by video: rarest class first, every kept class gets at least one video in train, val and test; the remaining videos fill towards 70/15/15 by frames. A chosen Kvasir-Capsule class with fewer than 3 videos is logged and dropped (or made test-only if it is shared with HyperKvasir, e.g. Pylorus). A HyperKvasir polyp image and its segmentation copy share one ID and one split, so Part B uses the same 70/15/15 split (not 800/100/100). Kvasir-Capsule Polyp and the 55 KvasirCapsule-SEG images (the same pictures) are test-only: no model ever trains on them.
 - **Cross-dataset tests:** HyperKvasir model tested on Kvasir-Capsule Pylorus and Polyp; Kvasir-Capsule model tested on HyperKvasir Pylorus.
 - **Overlay corner** (green position box and text in HyperKvasir): decide after looking at sample images (mask it, or keep it and check with Grad-CAM). Log the choice.
-- **Data on Colab:** zips stay on Drive; each session copies them to Colab's local disk and unzips there (fast).
+- **Data on Colab:** zips stay on Drive; each session copies them to Colab's local disk and unzips there (fast). Notebook 02 checks every stage (14 archives on Drive, copy sizes, `gzip -t`, per-class counts) and stops on any difference. Every notebook ends with `drive.flush_and_unmount()`, because Colab writes to Drive in the background and can lose the last files if the session ends first.
 
 ## Plan
 **Part A, classification.** Classes and splits as in "Decisions (Step 2)" above. Models: SVM on color/HOG features, small CNN from scratch, fine-tuned EfficientNet-B0 or ResNet50, CNN-SVM hybrid. Class-weighted loss, macro-F1. Small tuning table (learning rate, batch size, optimizer, dropout). Report precision, recall, F1, confusion matrix, ROC-AUC, parameter counts, Grad-CAM.

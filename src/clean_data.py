@@ -41,7 +41,8 @@ CAPSULE_CHOSEN = ["Normal clean mucosa", "Ileocecal valve", "Pylorus", "Angiecta
                   "Erosion", "Blood - fresh", "Foreign body", "Lymphangiectasia"]
 CAPSULE_QUALITY = ["Reduced mucosal view"]      # an image-quality label, not a finding
 CAPSULE_TEST_ONLY = ["Polyp"]                   # only 55 images: used for testing, never for training
-MIN_IMAGES, MIN_VIDEOS = 100, 3                 # any other class is kept only if it has both
+CAPSULE_SHARED = ["Pylorus"]                    # also a HyperKvasir class: useful for the cross-dataset test
+MIN_IMAGES, MIN_VIDEOS = 100, 3                 # 3 videos = one each for train, val and test
 NORMAL, NORMAL_TARGET = "Normal clean mucosa", 3000
 
 log_rows = []                                   # one row per cleaning step
@@ -167,23 +168,33 @@ log("HyperKvasir: merge grades", count("hyperkvasir"), count("hyperkvasir"),
 # Step 6: Kvasir-Capsule: count images and videos per class, then choose the classes
 capsule = images[images["dataset"] == "kvasir_capsule"]
 stats = capsule.groupby("class").agg(images=("path", "size"), videos=("video", "nunique"))
-other_ok = ((stats["images"] >= MIN_IMAGES) & (stats["videos"] >= MIN_VIDEOS)
-            & ~stats.index.isin(CAPSULE_QUALITY))
-stats["kept"] = stats.index.isin(CAPSULE_CHOSEN + CAPSULE_TEST_ONLY) | other_ok
+few_videos = stats["videos"] < MIN_VIDEOS                 # too few videos for one in train, val and test
+# test-only: Polyp, plus a shared class that has too few videos (still useful for the cross-dataset test)
+test_only_classes = CAPSULE_TEST_ONLY + [c for c in CAPSULE_SHARED if c in stats.index and few_videos[c]]
+other_ok = (stats["images"] >= MIN_IMAGES) & ~few_videos & ~stats.index.isin(CAPSULE_QUALITY)
+stats["test_only"] = stats.index.isin(test_only_classes)
+stats["kept"] = (stats.index.isin(CAPSULE_CHOSEN) & ~few_videos) | other_ok | stats["test_only"]
 stats.to_csv(RESULTS / "capsule_class_videos.csv")         # images and videos per class
-print(stats)
+print(stats.to_string())
 print("Chosen classes not found (check the folder names):", set(CAPSULE_CHOSEN) - set(stats.index))
-for name in CAPSULE_CHOSEN:
-    if name in stats.index and stats.loc[name, "videos"] < MIN_VIDEOS:
-        print(f"WARNING: {name} comes from only {stats.loc[name, 'videos']} videos")
+for name in CAPSULE_CHOSEN:                                # a chosen class with too few videos is logged, not hidden
+    if name in stats.index and few_videos[name]:
+        n, v = stats.loc[name, "images"], stats.loc[name, "videos"]
+        if name in test_only_classes:
+            log(f"Kvasir-Capsule: {name} from only {v} videos", n, n,
+                "made test-only: needs >= 3 videos for train/val/test; kept for the cross-dataset test")
+        else:
+            log(f"Kvasir-Capsule: {name} from only {v} videos", n, 0,
+                "dropped: needs >= 3 videos to have one in train, val and test")
 drop = (images["dataset"] == "kvasir_capsule") & ~images["class"].isin(stats.index[stats["kept"]])
 dropped = images.loc[drop, "class"].value_counts()
 before = count("kvasir_capsule")
 images = images[~drop].copy()
 log("Kvasir-Capsule: keep chosen classes", before, count("kvasir_capsule"),
-    f"kept the 9 chosen classes, Polyp (test only), and other findings with >= {MIN_IMAGES} images "
-    f"from >= {MIN_VIDEOS} videos; dropped: " + ", ".join(f"{name} {n}" for name, n in dropped.items()))
-images["test_only"] = (images["dataset"] == "kvasir_capsule") & images["class"].isin(CAPSULE_TEST_ONLY)
+    f"kept the chosen classes with >= {MIN_VIDEOS} videos, test-only {test_only_classes}, and other findings "
+    f"with >= {MIN_IMAGES} images from >= {MIN_VIDEOS} videos; dropped: "
+    + ", ".join(f"{name} {n}" for name, n in dropped.items()))
+images["test_only"] = (images["dataset"] == "kvasir_capsule") & images["class"].isin(test_only_classes)
 
 # Step 7: Kvasir-Capsule: keep about 3,000 Normal frames, the same number from every video
 normal = images[(images["dataset"] == "kvasir_capsule") & (images["class"] == NORMAL)]
