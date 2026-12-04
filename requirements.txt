@@ -8,6 +8,7 @@ numpy            # fast math on arrays (images are arrays of numbers)
 pandas           # tables: class counts, splits, results saved as CSV
 matplotlib       # plots: bar charts, loss curves, confusion matrices
 scikit-learn     # SVM model, data splits, metrics (F1, ROC-AUC, confusion matrix)
+scikit-image     # HOG shape features for the SVM baseline
 Pillow           # open, check and resize image files
 huggingface_hub  # download HyperKvasir from Hugging Face
 gdown            # download Kvasir-Capsule from Google Drive
