@@ -8,18 +8,17 @@ from pathlib import Path
 import joblib                                   # save and load the trained SVM
 import numpy as np
 import pandas as pd
-from PIL import Image
 from skimage.feature import hog                 # HOG: histogram of edge directions (shape features)
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
-from data import ROOT, EndoscopyDataset
+from data import ROOT, EndoscopyDataset, open_image, suffix
 
 
-def image_features(path):
+def image_features(path, mask_overlay=False):
     """One feature vector per image: 96 colour numbers + 1,764 HOG numbers."""
-    image = Image.open(ROOT / path).convert("RGB").resize((128, 128))
+    image = open_image(path, mask_overlay).resize((128, 128))   # overlay masked first if asked
     pixels = np.array(image)
     # colour: for each of R, G, B, the share of pixels in 32 brightness bins
     colour = np.concatenate([np.histogram(pixels[..., c], bins=32, range=(0, 256))[0] for c in range(3)])
@@ -31,7 +30,7 @@ def image_features(path):
 
 def features_of(dataset_split):
     """Feature table (one row per image) for a whole split."""
-    return np.stack([image_features(p) for p in dataset_split.rows["path"]])
+    return np.stack([image_features(p, dataset_split.mask_overlay) for p in dataset_split.rows["path"]])
 
 
 def make_svm(C, probability=False):
@@ -46,14 +45,16 @@ if __name__ == "__main__":
     parser.add_argument("--dataset", required=True, choices=["hyperkvasir", "kvasir_capsule"])
     parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
     parser.add_argument("--results", default=str(ROOT / "results"))
+    parser.add_argument("--mask_overlay", action="store_true")    # black out the HyperKvasir overlay box
     args = parser.parse_args()
+    name = f"{args.dataset}_svm{suffix(args.mask_overlay)}"     # e.g. hyperkvasir_svm_masked
     checkpoints, results = Path(args.checkpoints), Path(args.results)
     checkpoints.mkdir(parents=True, exist_ok=True)
     results.mkdir(parents=True, exist_ok=True)
 
     # Step 2: features for train and val
-    train_set = EndoscopyDataset(args.dataset, "train")
-    val_set = EndoscopyDataset(args.dataset, "val", train_set.classes)
+    train_set = EndoscopyDataset(args.dataset, "train", mask_overlay=args.mask_overlay)
+    val_set = EndoscopyDataset(args.dataset, "val", train_set.classes, args.mask_overlay)
     print(f"Computing features: {len(train_set)} train, {len(val_set)} val images...")
     x_train, x_val = features_of(train_set), features_of(val_set)
 
@@ -66,10 +67,10 @@ if __name__ == "__main__":
                      "val_accuracy": accuracy_score(val_set.labels, pred)})
         print(rows[-1])
     tuning = pd.DataFrame(rows)
-    tuning.to_csv(results / f"{args.dataset}_svm_tuning.csv", index=False)
+    tuning.to_csv(results / f"{name}_tuning.csv", index=False)
     best_c = tuning.loc[tuning["val_macro_f1"].idxmax(), "C"]
 
     # Step 4: train the final SVM with the best C (with probabilities, needed for ROC-AUC) and save it
     final = make_svm(best_c, probability=True).fit(x_train, train_set.labels)
-    joblib.dump({"model": final, "classes": train_set.classes}, checkpoints / f"{args.dataset}_svm.joblib")
-    print(f"Best C = {best_c}. SVM saved. Test it with evaluate.py --model svm")
+    joblib.dump({"model": final, "classes": train_set.classes}, checkpoints / f"{name}.joblib")
+    print(f"Best C = {best_c}. SVM saved as {name}. Test it with evaluate.py --model svm")

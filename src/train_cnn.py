@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from sklearn.metrics import f1_score
-from data import ROOT, EndoscopyDataset, class_weights
+from data import ROOT, EndoscopyDataset, class_weights, suffix
 from models_cls import build_efficientnet
 
 # Step 1: options
@@ -25,8 +25,9 @@ parser.add_argument("--dropout", type=float, default=0.2)      # share of featur
 parser.add_argument("--run", default="efficientnet")           # name of this run (used in file names)
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
+parser.add_argument("--mask_overlay", action="store_true")     # black out the HyperKvasir overlay box
 args = parser.parse_args()
-name = f"{args.dataset}_{args.run}"
+name = f"{args.dataset}_{args.run}{suffix(args.mask_overlay)}"   # masked runs end in _masked
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 checkpoints.mkdir(parents=True, exist_ok=True)
 results.mkdir(parents=True, exist_ok=True)
@@ -35,8 +36,8 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 print("Device:", device)
 
 # Step 2: data
-train_set = EndoscopyDataset(args.dataset, "train")
-val_set = EndoscopyDataset(args.dataset, "val", train_set.classes)
+train_set = EndoscopyDataset(args.dataset, "train", mask_overlay=args.mask_overlay)
+val_set = EndoscopyDataset(args.dataset, "val", train_set.classes, args.mask_overlay)
 train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
 val_loader = DataLoader(val_set, batch_size=args.batch_size, num_workers=2, pin_memory=True)
 print(f"Classes: {train_set.classes}\nTrain {len(train_set)}, val {len(val_set)} images")
@@ -92,4 +93,5 @@ for epoch in range(start, args.epochs):
     torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                 "epoch": epoch, "history": history, "best_f1": best_f1}, last_path)
     pd.DataFrame(history).to_csv(results / f"{name}_history.csv", index=False)
-print(f"Done. Best val macro-F1 {best_f1:.3f}. Test it with evaluate.py --model efficientnet --run {args.run}")
+print(f"Done. Best val macro-F1 {best_f1:.3f}. Test it with evaluate.py --model efficientnet --run {args.run}"
+      + (" --mask_overlay" if args.mask_overlay else ""))

@@ -10,8 +10,7 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
-from PIL import Image
-from data import ROOT, SIZE, EndoscopyDataset
+from data import ROOT, SIZE, EndoscopyDataset, open_image, suffix
 from models_cls import build_efficientnet
 
 # Step 1: options
@@ -21,8 +20,9 @@ parser.add_argument("--run", default="efficientnet")
 parser.add_argument("--per_class", type=int, default=3)       # images per class in each grid
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
+parser.add_argument("--mask_overlay", action="store_true")     # model trained with the overlay masked
 args = parser.parse_args()
-name = f"{args.dataset}_{args.run}"
+name = f"{args.dataset}_{args.run}{suffix(args.mask_overlay)}"
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -32,7 +32,7 @@ classes = saved["classes"]
 model = build_efficientnet(len(classes), saved["dropout"], pretrained=False)
 model.load_state_dict(saved["model"])
 model.to(device).eval()
-test_set = EndoscopyDataset(args.dataset, "test", classes)
+test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)
 predictions = pd.read_csv(results / f"{name}_test_predictions.csv", dtype={"id": str})
 
 # Step 3: catch the last convolution block's output and its gradient
@@ -75,7 +75,7 @@ for correct in [True, False]:
             i = test_set.rows.index[test_set.rows["id"] == item["id"]][0]   # position in the test set
             image, _ = test_set[i]
             heatmap = gradcam(image, classes.index(item["pred"]))   # explain the predicted class
-            original = Image.open(ROOT / test_set.rows.loc[i, "path"]).convert("RGB").resize((SIZE, SIZE))
+            original = open_image(test_set.rows.loc[i, "path"], args.mask_overlay).resize((SIZE, SIZE))   # as the model saw it
             ax.imshow(original)
             ax.imshow(heatmap, cmap="inferno", alpha=0.45)     # bright = important for the prediction
             ax.set_title(f"true: {cls}\npred: {item['pred']} ({item['prob_' + item['pred']]:.2f})", fontsize=9)

@@ -6,13 +6,30 @@ from pathlib import Path                        # built-in: file and folder path
 import numpy as np                              # arrays of numbers
 import pandas as pd                             # tables
 import torch                                    # deep learning
-from PIL import Image                           # open images
+from PIL import Image, ImageDraw                # open images, draw on them
 from torchvision import transforms              # resize, augment, normalise
 
 ROOT = Path(__file__).resolve().parent.parent   # project folder (one level above src/)
 RESULTS = ROOT / "results"                      # splits.csv and clean_images.csv are read from here
 SIZE = 224                                      # every image becomes 224 x 224 pixels
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]   # ImageNet colour statistics: what pretrained models expect
+
+# HyperKvasir overlay box (green camera-position box + text), as shares of width and height:
+# (left, top, right, bottom). Shares, not pixels, because HyperKvasir images have different sizes.
+# NOT CHOSEN YET: set it after looking at sample images (src/show_overlay_mask.py), then log the choice.
+OVERLAY_BOX = None
+
+
+def open_image(path, mask_overlay=False):
+    """Open an image as RGB. With mask_overlay, paint the overlay box black (before any resizing)."""
+    image = Image.open(ROOT / path).convert("RGB")
+    if mask_overlay:
+        if OVERLAY_BOX is None:
+            raise ValueError("OVERLAY_BOX is not set yet in src/data.py")
+        w, h = image.size
+        left, top, right, bottom = OVERLAY_BOX
+        ImageDraw.Draw(image).rectangle([left * w, top * h, right * w, bottom * h], fill="black")
+    return image
 
 
 def load_table(dataset):
@@ -38,7 +55,10 @@ def make_transform(train):
 class EndoscopyDataset(torch.utils.data.Dataset):
     """Images of one dataset and one split. Gives (image tensor, class number) pairs."""
 
-    def __init__(self, dataset, split, classes=None):
+    def __init__(self, dataset, split, classes=None, mask_overlay=False):
+        if mask_overlay and dataset != "hyperkvasir":
+            raise ValueError("mask_overlay is only for HyperKvasir (Kvasir-Capsule has no overlay box)")
+        self.mask_overlay = mask_overlay                          # same masking for train, val and test
         table = load_table(dataset)
         # class names in a fixed order (alphabetical, from the training set) unless given
         self.classes = classes or sorted(table.loc[table["split"] == "train", "class"].unique())
@@ -50,8 +70,13 @@ class EndoscopyDataset(torch.utils.data.Dataset):
         return len(self.rows)
 
     def __getitem__(self, i):
-        image = Image.open(ROOT / self.rows.loc[i, "path"]).convert("RGB")
+        image = open_image(self.rows.loc[i, "path"], self.mask_overlay)
         return self.transform(image), self.labels[i]
+
+
+def suffix(mask_overlay):
+    """File-name ending for masked runs, so unmasked results are never overwritten."""
+    return "_masked" if mask_overlay else ""
 
 
 def class_weights(train_set):

@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 from torch.utils.data import DataLoader
 from sklearn.metrics import (accuracy_score, classification_report, confusion_matrix, ConfusionMatrixDisplay,
                              f1_score, matthews_corrcoef, roc_auc_score)
-from data import ROOT, EndoscopyDataset
+from data import ROOT, EndoscopyDataset, suffix
 from models_cls import build_efficientnet, count_parameters
 from svm_baseline import features_of
 
@@ -28,8 +28,9 @@ parser.add_argument("--model", required=True, choices=["svm", "efficientnet"])
 parser.add_argument("--run", default="efficientnet")           # run name used by train_cnn.py
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
+parser.add_argument("--mask_overlay", action="store_true")     # test a model trained with the overlay masked
 args = parser.parse_args()
-name = f"{args.dataset}_svm" if args.model == "svm" else f"{args.dataset}_{args.run}"
+name = (f"{args.dataset}_svm" if args.model == "svm" else f"{args.dataset}_{args.run}") + suffix(args.mask_overlay)
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 results.mkdir(parents=True, exist_ok=True)
 
@@ -37,7 +38,7 @@ results.mkdir(parents=True, exist_ok=True)
 if args.model == "svm":
     saved = joblib.load(checkpoints / f"{name}.joblib")
     classes = saved["classes"]
-    test_set = EndoscopyDataset(args.dataset, "test", classes)
+    test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)
     probs = saved["model"].predict_proba(features_of(test_set))
     svc = saved["model"][-1]                                   # the SVM inside the pipeline
     params = {"total_parameters": svc.support_vectors_.size + svc.dual_coef_.size + svc.intercept_.size,
@@ -50,7 +51,7 @@ else:
     model = build_efficientnet(len(classes), saved["dropout"], pretrained=False)
     model.load_state_dict(saved["model"])
     model.to(device).eval()
-    test_set = EndoscopyDataset(args.dataset, "test", classes)
+    test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)
     with torch.no_grad():
         batches = [torch.softmax(model(x.to(device)), dim=1).cpu() for x, _ in DataLoader(test_set, batch_size=64)]
     probs = torch.cat(batches).numpy()
