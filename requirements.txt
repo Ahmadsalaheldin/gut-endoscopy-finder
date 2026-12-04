@@ -1,0 +1,13 @@
+# Packages for the Gut Endoscopy Finder project.
+# Install with:  pip install -r requirements.txt
+# Versions are not pinned yet; we pin them after the first working install.
+
+torch            # deep learning: build and train the neural networks
+torchvision      # image tools for PyTorch: transforms, pretrained models
+numpy            # fast math on arrays (images are arrays of numbers)
+pandas           # tables: class counts, splits, results saved as CSV
+matplotlib       # plots: bar charts, loss curves, confusion matrices
+scikit-learn     # SVM model, data splits, metrics (F1, ROC-AUC, confusion matrix)
+Pillow           # open, check and resize image files
+huggingface_hub  # download HyperKvasir from Hugging Face
+gdown            # download Kvasir-Capsule from Google Drive

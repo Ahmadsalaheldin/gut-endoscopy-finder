@@ -1,0 +1,23 @@
+# Datasets: never commit them (licenses forbid redistribution, and they are huge)
+data/
+
+# Downloaded archives
+*.zip
+*.tar.gz
+*.tar
+
+# Training checkpoints saved during runs (only final weights in app/weights/ are committed)
+checkpoints/
+*.ckpt
+
+# Python virtual environment and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Editor and system files
+.vscode/
+.DS_Store
+Thumbs.db
