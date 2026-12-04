@@ -31,12 +31,21 @@ HyperKvasir class counts: bbps-2-3 1148, polyps 1028, cecum 1009, dyed-lifted-po
 
 Kvasir-Capsule class counts: Normal clean mucosa 34338, Ileocecal valve 4189, Reduced mucosal view 2906, Pylorus 1529, Angiectasia 866, Ulcer 854, Foreign body 776, Lymphangiectasia 592, Erosion 506, Blood - fresh 446, Erythema 159, Polyp 55, Blood - hematin 12, Ampulla of vater 10.
 
-Overlapping classes between the two datasets: Polyp and Pylorus. Others have different names or meanings. Decide the cross-dataset design in Step 2.
+Overlapping classes between the two datasets: Polyp and Pylorus. Others have different names or meanings.
+
+## Decisions (Step 2)
+- **HyperKvasir, 6 classes:** polyps, pylorus, cecum, z-line, esophagitis (esophagitis-a + esophagitis-b-d merged), ulcerative-colitis (all 6 grades merged; we detect the disease, we do not grade it). All other classes dropped: dye (shortcut), bowel-prep ratings, camera views, impacted stool, too few images (barretts, hemorrhoids, ileum).
+- **Kvasir-Capsule classes:** Normal clean mucosa, Ileocecal valve, Pylorus, Angiectasia, Ulcer, Erosion, Blood - fresh, Foreign body, Lymphangiectasia, plus any other real-finding class (not a quality label like Reduced mucosal view) with at least 100 images from at least 3 different videos. Video ID = the part of the file name before `_` (e.g. `131368cc17e44240_28955.jpg` is video `131368cc17e44240`). Polyp (55) is test-only.
+- **Normal clean mucosa:** reduced to about 3,000 frames, the same number from every video (fixed seed).
+- **Splits:** one `results/splits.csv` for the whole project, 70/15/15, fixed seed 42. HyperKvasir near-duplicate groups (same average hash) stay in one split. Kvasir-Capsule is split by video. A HyperKvasir polyp image and its segmentation copy share one ID and one split, so Part B uses the same 70/15/15 split (not 800/100/100). Kvasir-Capsule Polyp and the 55 KvasirCapsule-SEG images (the same pictures) are test-only: no model ever trains on them.
+- **Cross-dataset tests:** HyperKvasir model tested on Kvasir-Capsule Pylorus and Polyp; Kvasir-Capsule model tested on HyperKvasir Pylorus.
+- **Overlay corner** (green position box and text in HyperKvasir): decide after looking at sample images (mask it, or keep it and check with Grad-CAM). Log the choice.
+- **Data on Colab:** zips stay on Drive; each session copies them to Colab's local disk and unzips there (fast).
 
 ## Plan
-**Part A, classification.** Pick 5 to 7 classes (drop classes under about 100 images). Split 70/15/15, Kvasir-Capsule by video. Models: SVM on color/HOG features, small CNN from scratch, fine-tuned EfficientNet-B0 or ResNet50, CNN-SVM hybrid. Class-weighted loss, macro-F1. Small tuning table (learning rate, batch size, optimizer, dropout). Report precision, recall, F1, confusion matrix, ROC-AUC, parameter counts, Grad-CAM.
+**Part A, classification.** Classes and splits as in "Decisions (Step 2)" above. Models: SVM on color/HOG features, small CNN from scratch, fine-tuned EfficientNet-B0 or ResNet50, CNN-SVM hybrid. Class-weighted loss, macro-F1. Small tuning table (learning rate, batch size, optimizer, dropout). Report precision, recall, F1, confusion matrix, ROC-AUC, parameter counts, Grad-CAM.
 
-**Part B, polyp segmentation.** Split the 1,000 HyperKvasir polyps 800/100/100. Models: U-Net from scratch, U-Net with pretrained encoder (segmentation_models_pytorch), DeepLabV3+ or Attention U-Net. Losses: BCE, Dice, BCE+Dice. Report Dice, IoU, precision, recall, overlays.
+**Part B, polyp segmentation.** Use the shared 70/15/15 split of the 1,000 HyperKvasir polyps (about 700/150/150) from `results/splits.csv`. Models: U-Net from scratch, U-Net with pretrained encoder (segmentation_models_pytorch), DeepLabV3+ or Attention U-Net. Losses: BCE, Dice, BCE+Dice. Report Dice, IoU, precision, recall, overlays.
 
 **Cross-dataset tests (the unique angle).** Part A: train on one dataset, test on the other, on shared classes. Part B: train on HyperKvasir, test on PolypGen and KvasirCapsule-SEG, then fine-tune with a little PolypGen data. Expect big drops and explain them (domain shift, imbalance, shortcuts, tiny test sets).
 
@@ -68,7 +77,7 @@ Save every figure to `results/` as a PNG and every table as CSV, with clear name
 ## Folder layout
 ```
 data/        (not committed)
-src/         data.py, splits.py, models_cls.py, models_seg.py, train.py, evaluate.py
+src/         download_*.py, count_classes.py, clean_data.py, make_splits.py, models_cls.py, models_seg.py, train.py, evaluate.py
 notebooks/   Colab notebooks
 app/         app.py (Gradio), weights/
 results/     tables and figures
