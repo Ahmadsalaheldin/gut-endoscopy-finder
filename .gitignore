@@ -34,3 +34,6 @@ space_build/
 
 # Temporary public Gradio link written by app/app.py --share
 share_link.txt
+
+# Gradio's local cache (share-tunnel certificate)
+.gradio/
