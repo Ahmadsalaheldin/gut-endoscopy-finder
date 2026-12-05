@@ -1,10 +1,13 @@
 # Make ONE split table for the whole project: every image gets train, val, test, or test-only.
 # Rules: fixed seed; HyperKvasir near-duplicate groups stay together and are split class by class;
-# Kvasir-Capsule is split by video (every class gets a video in train, val and test); a polyp image and its segmentation copy share one split;
+# Kvasir-Capsule is split by whole video: a seeded random search + single-video moves bring every class
+# as close as possible to 70/15/15 by frames, with at least one video per class in train, val and test;
+# a polyp image and its segmentation copy share one split;
 # Kvasir-Capsule Polyp and KvasirCapsule-SEG images are test-only.
 # Reads results/clean_images.csv (made by clean_data.py).
 # Writes results/splits.csv, results/split_counts.csv, results/split_counts.png,
-#        results/split_videos_per_class.csv
+#        results/split_videos_per_class.csv, results/split_capsule_before_after.csv,
+#        and adds any split compromise to results/cleaning_log.csv
 # Run:  python src/make_splits.py
 # Research project only, not a diagnostic tool.
 
@@ -38,31 +41,120 @@ group_split = groups.groupby("cls", group_keys=False)["images"].apply(cut)
 data.loc[hyper.index, "split"] = hyper["group"].map(group_split)
 
 # Step 2: Kvasir-Capsule: split whole videos, so frames of one video never sit in two splits.
-capsule = data[(data["dataset"] == "kvasir_capsule") & ~data["test_only"]]
-frames = capsule.groupby("video").size()                       # number of frames per video
-videos_of = capsule.groupby("class")["video"].apply(set)       # the videos each class appears in
-order = list(frames.sample(frac=1, random_state=SEED).index)   # all videos in a fixed random order
-video_split = {}                                               # video -> split
+# Search for the video assignment that brings EVERY class closest to 70/15/15 by frames.
+capsule = data[(data["dataset"] == "kvasir_capsule") & ~data["test_only"]].copy()
+SPLITS, TARGET = ["train", "val", "test"], np.array([0.70, 0.15, 0.15])
+N_RANDOM, PENALTY, COMPROMISE = 20_000, 10.0, 0.05   # random tries; cost per class missing a split; allowed share gap
 
-# 2a: rarest class first: give every class one video in test, one in val and one in train
-for cls in videos_of.map(len).sort_values(kind="stable").index:
-    for split in ["test", "val", "train"]:
-        if any(video_split.get(v) == split for v in videos_of[cls]):
-            continue                                           # this class already has a video in this split
-        free = [v for v in order if v in videos_of[cls] and v not in video_split]
-        if free:
-            video_split[free[0]] = split                       # first free video of this class
-        else:
-            print(f"WARNING: {cls} has no free video left for {split}")
 
-# 2b: every other video goes to the split that is furthest below its 70/15/15 share of frames
-TARGET = {"train": 0.70, "val": 0.15, "test": 0.15}
-for v in order:
-    if v in video_split:
-        continue
-    done = {s: frames[[u for u in video_split if video_split[u] == s]].sum() for s in TARGET}
-    video_split[v] = max(TARGET, key=lambda s: TARGET[s] * frames.sum() - done[s])
-data.loc[capsule.index, "split"] = capsule["video"].map(video_split)
+def greedy_split():
+    """The OLD method (kept only for the 'before' table): one video per class per split, rarest class first,
+    then each other video to the split furthest below its share of all frames."""
+    frames = capsule.groupby("video").size()
+    videos_of = capsule.groupby("class")["video"].apply(set)
+    order = list(frames.sample(frac=1, random_state=SEED).index)
+    video_split = {}
+    for cls in videos_of.map(len).sort_values(kind="stable").index:
+        for split in ["test", "val", "train"]:
+            free = [v for v in order if v in videos_of[cls] and v not in video_split]
+            if free and not any(video_split.get(v) == split for v in videos_of[cls]):
+                video_split[free[0]] = split
+    for v in order:
+        if v not in video_split:
+            done = {s: frames[[u for u in video_split if video_split[u] == s]].sum() for s in SPLITS}
+            video_split[v] = max(SPLITS, key=lambda s: TARGET[SPLITS.index(s)] * frames.sum() - done[s])
+    return capsule["video"].map(video_split)
+
+
+# 2a: units that must move together: a video, joined with every other video that shares a
+#     near-duplicate group with it (so a near-duplicate group always ends up in one split)
+parent = {v: v for v in capsule["video"].unique()}
+
+
+def root(v):
+    """The unit a video belongs to (follow the links to the first video of the unit)."""
+    while parent[v] != v:
+        v = parent[v]
+    return v
+
+
+for videos in capsule.groupby("group")["video"].unique():
+    for v in videos[1:]:
+        parent[root(v)] = root(videos[0])                      # join the two units
+capsule["unit"] = capsule["video"].map(root)
+units, classes = sorted(capsule["unit"].unique()), sorted(capsule["class"].unique())
+print(f"Kvasir-Capsule: {capsule['video'].nunique()} videos in {len(units)} units, {len(classes)} classes")
+
+# 2b: two tables, one row per unit, one column per class: frames, and number of videos
+frames = (capsule.pivot_table(index="unit", columns="class", values="id", aggfunc="count", fill_value=0)
+          .reindex(index=units, columns=classes, fill_value=0).to_numpy(float))
+videos = (capsule.groupby(["unit", "class"])["video"].nunique().unstack(fill_value=0)
+          .reindex(index=units, columns=classes, fill_value=0).to_numpy(float))
+class_total = frames.sum(axis=0)                               # frames per class
+
+
+def cost(assignments):
+    """Cost of many assignments at once (rows = assignments, values 0/1/2 = train/val/test per unit):
+    sum over classes and splits of |share of the class's frames - target share|,
+    plus PENALTY for every class that has no video in a split (the hard rule)."""
+    onehot = np.eye(3)[assignments]                            # assignments x units x 3
+    class_frames = np.einsum("aus,uc->acs", onehot, frames)    # frames per class per split
+    class_videos = np.einsum("aus,uc->acs", onehot, videos)    # videos per class per split
+    gap = np.abs(class_frames / class_total[None, :, None] - TARGET).sum(axis=(1, 2))
+    return gap + PENALTY * (class_videos == 0).sum(axis=(1, 2))
+
+
+# 2c: random search: many random assignments (70/15/15 chance per unit), keep the cheapest
+rng = np.random.default_rng(SEED)
+tries = rng.choice(3, size=(N_RANDOM, len(units)), p=TARGET)
+scores = cost(tries)
+best, best_score = tries[scores.argmin()].copy(), scores.min()
+print(f"Random search: best cost {best_score:.3f} out of {N_RANDOM} tries")
+
+# 2d: local improvement: move one unit to another split while that lowers the cost
+improved = True
+while improved:
+    improved = False
+    for u in range(len(units)):
+        for s in range(3):
+            trial = best.copy()
+            trial[u] = s
+            score = cost(trial[None])[0]
+            if score < best_score - 1e-9:                      # strictly better: keep the move
+                best, best_score, improved = trial, score, True
+print(f"After moving single videos: cost {best_score:.3f}")
+unit_split = dict(zip(units, [SPLITS[s] for s in best]))
+data.loc[capsule.index, "split"] = capsule["unit"].map(unit_split)
+
+# 2e: before / after table: frames per class per split, and shares
+before = capsule.assign(split=greedy_split()).pivot_table(index="class", columns="split", values="id",
+                                                          aggfunc="count", fill_value=0)
+after = data.loc[capsule.index].pivot_table(index="class", columns="split", values="id", aggfunc="count", fill_value=0)
+before, after = [t.reindex(columns=SPLITS, fill_value=0) for t in (before, after)]
+compare = pd.concat({"before": before, "after": after}, axis=1)
+for s in SPLITS:
+    compare[("after", f"{s}_share")] = (after[s] / after.sum(axis=1)).round(3)
+compare.to_csv(RESULTS / "split_capsule_before_after.csv")
+print("Kvasir-Capsule frames per class per split, before (old greedy) and after (search)")
+print(compare.to_string())
+
+# 2f: classes that cannot get close to 70/15/15 with whole videos: note the compromise in the cleaning log
+shares = after.div(after.sum(axis=1), axis=0)
+largest = capsule.groupby(["class", "video"]).size().groupby("class").max()   # biggest single video per class
+notes = []
+for cls in classes:
+    if (shares.loc[cls] - TARGET).abs().max() > COMPROMISE:
+        notes.append({"step": f"Kvasir-Capsule split compromise: {cls}", "count_before": int(after.loc[cls].sum()),
+                      "count_after": int(after.loc[cls].sum()),
+                      "reason": f"train/val/test = {'/'.join(str(int(n)) for n in after.loc[cls])} frames "
+                                f"({'/'.join(f'{x:.0%}' for x in shares.loc[cls])}); best found with whole videos; "
+                                f"largest single video has {largest[cls]} frames"})
+        print("COMPROMISE:", notes[-1]["reason"], f"({cls})")
+log_file = RESULTS / "cleaning_log.csv"
+if log_file.exists():                                          # replace the notes of an earlier run
+    log = pd.read_csv(log_file)
+    log = log[~log["step"].str.startswith("Kvasir-Capsule split compromise")]
+    pd.concat([log, pd.DataFrame(notes)], ignore_index=True).to_csv(log_file, index=False)
 
 # Step 3: Kvasir-Capsule Polyp and KvasirCapsule-SEG: only ever used for testing
 data.loc[data["test_only"], "split"] = "test-only"
@@ -70,6 +162,8 @@ data.loc[data["test_only"], "split"] = "test-only"
 # Step 4: leakage check: one image (ID) must have the same split everywhere
 leaks = (data.groupby("id")["split"].nunique() > 1).sum()
 print("Images with more than one split (must be 0):", leaks)
+split_groups = (data[data["split"] != "test-only"].groupby("group")["split"].nunique() > 1).sum()
+print("Near-duplicate groups in more than one of train/val/test (must be 0):", split_groups)
 
 # Step 4b: Kvasir-Capsule videos per class per split (every class needs at least 1 in each)
 kc = data.loc[capsule.index]
