@@ -10,6 +10,15 @@ University ML project, shown to a doctor. Goal: classify gastrointestinal findin
 - Python and PyTorch. Training runs on a GPU (Colab T4, or the laptop if it has an NVIDIA GPU: check first).
 - No data leakage: one image keeps one split (train/val/test) in every part.
 
+## Working rules (speed)
+1. Work in big steps: do all independent parts of a request in one go, and run independent commands and file reads in parallel, not one after another.
+2. Do not re-read files or re-run checks that already passed in this session unless the file changed.
+3. Always run the checks that matter (syntax check, smoke tests, leakage checks, anything that proves the result is correct). Never skip or shorten them to save time.
+4. Keep the final report short: at most 12 lines: what changed, what was checked, what could not be checked, and the exact next command for me. No long recaps, no repeating what the prompt said.
+5. Do not ask me questions for choices that have a clear default; pick the default, say which in one line, and continue. Ask only when a wrong guess would be costly or hard to undo.
+6. Use plain, short words: I must be able to explain everything to my doctor.
+7. Commit after every finished piece with a clear message; never push (I type ! git push).
+
 ## Datasets (all 2020 or later)
 | Dataset | Use | Size | Source |
 |---|---|---|---|
