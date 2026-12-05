@@ -1,6 +1,6 @@
 # Gut Endoscopy Finder: Gradio website (Part C). Upload one endoscopy image, see the top-3 classes,
 # a Grad-CAM heatmap and a plain-language sentence. CPU only. The model is loaded once at start.
-# Run locally:  python app/app.py
+# Run locally:  python app/app.py            (public temporary link: python app/app.py --share)
 # Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.
 
 from __future__ import annotations
@@ -8,6 +8,8 @@ from __future__ import annotations
 import html
 import inspect
 import logging
+import os
+import sys
 from pathlib import Path
 
 import gradio as gr
@@ -254,4 +256,16 @@ if __name__ == "__main__":
     # footer_links=[]: no "Use via API", "Built with Gradio" or "Settings" links (Gradio 6; older versions: show_api)
     extra = {"footer_links": []} if "footer_links" in inspect.signature(gr.Blocks.launch).parameters \
         else {"show_api": False}
-    demo.queue(max_size=20).launch(**launch_style, **extra)
+    # Share mode (python app/app.py --share, or GEF_SHARE=1): Gradio makes a free temporary public link
+    share = "--share" in sys.argv or os.environ.get("GEF_SHARE") == "1"
+    link_file = ROOT / "share_link.txt"
+    if share:
+        link_file.unlink(missing_ok=True)       # never leave an old, dead link behind
+    demo.queue(max_size=20).launch(**launch_style, **extra, share=share, prevent_thread_lock=True)
+    if share and demo.share_url:
+        link_file.write_text(demo.share_url + "\n", encoding="utf-8")
+        log.info("PUBLIC LINK: %s (also saved in %s)", demo.share_url, link_file.name)
+    elif share:
+        log.error("The public link could not be created (see the Gradio message above). "
+                  "The website runs locally only.")
+    demo.block_thread()                         # keep the server running until stopped

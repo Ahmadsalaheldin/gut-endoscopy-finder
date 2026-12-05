@@ -31,3 +31,6 @@ Thumbs.db
 
 # Ready-to-upload Hugging Face Space folder (built from app/, src/ and models/)
 space_build/
+
+# Temporary public Gradio link written by app/app.py --share
+share_link.txt
