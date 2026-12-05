@@ -1,0 +1,29 @@
+---
+title: Gut Endoscopy Finder
+emoji: 🔬
+colorFrom: green
+colorTo: blue
+sdk: gradio
+app_file: app.py
+pinned: false
+license: cc-by-4.0
+short_description: Research demo that classifies GI endoscopy images
+---
+
+# Gut Endoscopy Finder
+
+**Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.**
+
+Upload one endoscopy image. An EfficientNet-B0 model fine-tuned on HyperKvasir shows its top-3 classes,
+a Grad-CAM heatmap of where it looked, and a warning when it is unsure (top probability below 60%).
+University machine-learning project. The datasets are not included.
+
+## Files the Space needs
+The Space root must contain:
+- `app.py`, `inference.py`, `style.css`, `requirements.txt`, `README.md`, and `examples/` (optional) from `app/`
+- `src/data.py`, `src/models_cls.py`, `src/gradcam.py` from the project
+- `models/hyperkvasir_efficientnet_b0.pt` and `models/classes.json` (made by `src/export_for_app.py`;
+  the `.pt` file is over 10 MB, so it must be stored with Git LFS on Hugging Face)
+- optional: the test summary CSV in `results/`, shown in the "About the model" tab
+
+Run locally from the project folder: `python app/app.py`. Smoke test: `python app/tests_smoke.py`.

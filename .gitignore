@@ -6,9 +6,10 @@ data/
 *.tar.gz
 *.tar
 
-# Training checkpoints saved during runs (only final weights in app/weights/ are committed)
+# Training checkpoints saved during runs (only the exported website weights in models/ are committed)
 checkpoints/
 *.ckpt
+!models/*.pt
 
 # Python virtual environment and caches
 .venv/

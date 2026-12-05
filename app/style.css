@@ -1,0 +1,83 @@
+/* Gut Endoscopy Finder: page style. Deep teal and blue for the brand, warm amber/coral for warnings,
+   light background, rounded cards. Research and teaching demo only. */
+
+:root {
+  --gef-teal: #0f766e;
+  --gef-teal-dark: #115e59;
+  --gef-blue: #1d4ed8;
+  --gef-ink: #0f172a;          /* main text */
+  --gef-muted: #475569;        /* secondary text, still readable on white */
+  --gef-surface: #ffffff;
+  --gef-page: #f1f5f9;
+  --gef-amber-bg: #fef3c7;
+  --gef-amber-ink: #78350f;
+  --gef-amber-line: #f59e0b;
+  --gef-coral-bg: #ffe4e1;
+  --gef-coral-ink: #7f1d1d;
+  --gef-coral-line: #f87171;
+  --gef-radius: 16px;
+}
+
+.gradio-container { background: var(--gef-page) !important; max-width: 1200px !important; margin: 0 auto; }
+.gradio-container, .gef-text { color: var(--gef-ink); font-size: 16px; line-height: 1.55; }
+
+/* Permanent disclaimer banner */
+.gef-banner {
+  background: var(--gef-amber-bg); color: var(--gef-amber-ink);
+  border: 1px solid var(--gef-amber-line); border-radius: 12px;
+  padding: 10px 16px; font-weight: 600; text-align: center; margin-bottom: 14px;
+}
+
+/* Gradient header */
+.gef-header {
+  background: linear-gradient(120deg, var(--gef-teal-dark) 0%, var(--gef-teal) 45%, var(--gef-blue) 100%);
+  color: #ffffff; border-radius: var(--gef-radius);
+  padding: 28px 32px; margin-bottom: 18px; box-shadow: 0 8px 24px rgba(15, 118, 110, 0.25);
+}
+.gef-header h1 { color: #ffffff; font-size: 2.1rem; font-weight: 700; margin: 0 0 6px 0; letter-spacing: -0.01em; }
+.gef-header p { color: #e0f2fe; font-size: 1.05rem; margin: 0; }
+
+/* Panels and cards */
+.gef-panel { background: var(--gef-surface); border-radius: var(--gef-radius); padding: 16px !important;
+             box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06); gap: 14px; }
+.gef-card { border-radius: 14px; padding: 16px 18px; background: var(--gef-surface); }
+.gef-placeholder { border: 2px dashed #cbd5e1; color: var(--gef-muted); text-align: center; padding: 28px 18px; }
+.gef-result { border-left: 6px solid var(--gef-teal); background: linear-gradient(90deg, #f0fdfa, #ffffff); }
+.gef-sentence { font-size: 1.2rem; margin: 0 0 12px 0; color: var(--gef-ink); }
+.gef-sentence strong { color: var(--gef-teal-dark); }
+.gef-small { font-size: 0.88rem; color: var(--gef-muted); margin: 12px 0 0 0; }
+.gef-label { border-radius: 14px; }
+
+/* Confidence bar: teal when confident, amber when below the threshold */
+.gef-conf { height: 14px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.gef-conf-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.gef-conf-high { background: linear-gradient(90deg, var(--gef-teal), var(--gef-blue)); }
+.gef-conf-low { background: linear-gradient(90deg, var(--gef-amber-line), #fb923c); }
+.gef-conf-label { font-size: 0.92rem; color: var(--gef-muted); margin: 6px 0 0 0; }
+
+/* Low-confidence warning and messages */
+.gef-warning { margin-top: 12px; background: var(--gef-amber-bg); color: var(--gef-amber-ink);
+               border-left: 5px solid var(--gef-amber-line); border-radius: 10px; padding: 10px 14px; }
+.gef-message p { margin: 0; }
+.gef-message-title { font-weight: 700; margin-bottom: 4px !important; }
+.gef-message-info { background: #e0f2fe; color: #0c4a6e; border-left: 6px solid var(--gef-blue); }
+.gef-message-warning { background: var(--gef-amber-bg); color: var(--gef-amber-ink); border-left: 6px solid var(--gef-amber-line); }
+.gef-message-error { background: var(--gef-coral-bg); color: var(--gef-coral-ink); border-left: 6px solid var(--gef-coral-line); }
+
+/* Text tabs */
+.gef-text { background: var(--gef-surface); border-radius: var(--gef-radius); padding: 20px 26px !important; }
+.gef-text h3 { color: var(--gef-teal-dark); margin-top: 1.1em; }
+.gef-text table { font-size: 0.95rem; }
+
+/* Footer */
+.gef-footer { margin-top: 22px; padding: 14px; text-align: center; font-size: 0.9rem; color: var(--gef-muted);
+              border-top: 1px solid #cbd5e1; }
+
+/* Phones: smaller header, less padding */
+@media (max-width: 640px) {
+  .gef-header { padding: 20px 18px; }
+  .gef-header h1 { font-size: 1.6rem; }
+  .gef-header p { font-size: 0.95rem; }
+  .gef-text { padding: 14px 16px !important; }
+  .gef-sentence { font-size: 1.05rem; }
+}

@@ -1,0 +1,9 @@
+# Packages for the Hugging Face Space (CPU only). The extra index gives the small CPU build of PyTorch.
+--extra-index-url https://download.pytorch.org/whl/cpu
+gradio
+torch
+torchvision
+numpy
+Pillow
+matplotlib
+pandas

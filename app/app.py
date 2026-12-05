@@ -1,0 +1,229 @@
+# Gut Endoscopy Finder: Gradio website (Part C). Upload one endoscopy image, see the top-3 classes,
+# a Grad-CAM heatmap and a plain-language sentence. CPU only. The model is loaded once at start.
+# Run locally:  python app/app.py
+# Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.
+
+from __future__ import annotations
+
+import html
+import inspect
+import logging
+from pathlib import Path
+
+import gradio as gr
+import pandas as pd
+
+from inference import (HERE, LOW_CONFIDENCE, ROOT, InputProblem, LoadedModel, check_endoscopy_like,
+                       load_model, nice_name, open_upload, predict)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("gut-endoscopy-finder")
+
+DISCLAIMER = "Research and teaching demo only. Not a medical device. Not for diagnosis or treatment."
+EXAMPLES_DIR = HERE / "examples"
+RESULTS_DIR = ROOT / "results"
+PLACEHOLDER = ('<div class="gef-card gef-placeholder">Upload an endoscopy image and press '
+               '<strong>Submit</strong>. The result appears here.</div>')
+
+# Load the model ONCE when the app starts; if it fails, the app still opens and explains why
+LOADED: LoadedModel | None = None
+LOAD_ERROR = ""
+try:
+    LOADED = load_model()
+    log.info("Model loaded: %d classes, %d parameters", len(LOADED.classes), LOADED.total_parameters)
+except Exception as error:                      # missing or broken model file: log the real error
+    log.exception("Could not load the model")
+    LOAD_ERROR = ("The trained model is not available on this server yet (the model file is missing or "
+                  "could not be read). Please try again later.")
+
+
+# ---------- small HTML pieces ----------
+
+def message(text: str, kind: str = "info") -> str:
+    """A coloured message card. kind: 'info', 'warning' or 'error'."""
+    titles = {"info": "Note", "warning": "Please check your image", "error": "Something went wrong"}
+    return (f'<div class="gef-card gef-message gef-message-{kind}" role="status">'
+            f'<p class="gef-message-title">{titles[kind]}</p><p>{html.escape(text)}</p></div>')
+
+
+def result_card(top_class: str, top_probability: float, low_confidence: bool) -> str:
+    """The plain-language sentence, a coloured confidence bar, and the low-confidence warning if needed."""
+    percent = round(100 * top_probability)
+    level = "low" if low_confidence else "high"
+    warning = ""
+    if low_confidence:
+        warning = ('<div class="gef-warning" role="alert"><strong>Low confidence, the model is unsure.</strong> '
+                   f'The top probability is below {round(100 * LOW_CONFIDENCE)}%. Treat this result with extra '
+                   'caution.</div>')
+    return (f'<div class="gef-card gef-result">'
+            f'<p class="gef-sentence">The model thinks this looks most like: '
+            f'<strong>{html.escape(nice_name(top_class))}</strong> ({percent}%)</p>'
+            f'<div class="gef-conf" aria-label="Confidence {percent} percent">'
+            f'<div class="gef-conf-fill gef-conf-{level}" style="width:{percent}%"></div></div>'
+            f'<p class="gef-conf-label">Confidence of the top class: {percent}%</p>{warning}'
+            f'<p class="gef-small">Bright areas in the heatmap influenced the prediction most. '
+            f'{DISCLAIMER}</p></div>')
+
+
+# ---------- what the buttons do ----------
+
+def classify(path: str | None):
+    """Submit button: returns (shown image, Grad-CAM overlay, top-3 label, result HTML). Never raises."""
+    empty = (None, None, None)
+    if LOADED is None:
+        return (*empty, message(LOAD_ERROR, "error"))
+    try:
+        image = open_upload(path)               # unreadable or missing file -> InputProblem
+        check_endoscopy_like(image)             # too small, one colour, grey-scale -> InputProblem
+        result = predict(LOADED, image)
+        labels = {nice_name(c): p for c, p in result.probabilities.items()}
+        return (result.display_image, result.overlay, labels,
+                result_card(result.top_class, result.top_probability, result.low_confidence))
+    except InputProblem as problem:             # a problem with the image: explain it
+        return (*empty, message(str(problem), "warning"))
+    except Exception:                           # anything else: log it, show a friendly message
+        log.exception("Prediction failed for %s", path)
+        return (*empty, message("The image could not be analysed. Please try another image.", "error"))
+
+
+def clear():
+    """Clear button: empty the upload and every result."""
+    return None, None, None, None, PLACEHOLDER
+
+
+# ---------- tab texts ----------
+
+def metrics_markdown() -> str:
+    """Test-set metrics of the website's model, read from results/ if the file is there."""
+    files = sorted(p for p in RESULTS_DIR.glob("hyperkvasir_efficientnet*_test_summary.csv") if "masked" not in p.name)
+    if not files:
+        return "_Test-set metrics are not available here yet (no results file found)._"
+    try:
+        row = pd.read_csv(files[-1]).iloc[0]
+        return ("| Test images | Accuracy | Macro-F1 | MCC | Macro ROC-AUC |\n|---|---|---|---|---|\n"
+                f"| {int(row['test_images'])} | {row['accuracy']:.3f} | {row['macro_f1']:.3f} | "
+                f"{row['mcc']:.3f} | {row['macro_roc_auc']:.3f} |\n\n"
+                f"_Source: `{files[-1].name}`. The test set was used once, after training._")
+    except Exception:
+        log.exception("Could not read %s", files[-1])
+        return "_The test-set metrics file could not be read._"
+
+
+def about_model_markdown() -> str:
+    """Classes, parameter count (computed from the loaded model), data, training setup, metrics."""
+    if LOADED is None:
+        model_part = f"_{LOAD_ERROR}_"
+    else:
+        classes = "\n".join(f"- {nice_name(c)}" for c in LOADED.classes)
+        run = LOADED.info.get("run", "not recorded")
+        epoch = LOADED.info.get("best_epoch", "not recorded")
+        model_part = (f"**Classes ({len(LOADED.classes)}):**\n{classes}\n\n"
+                      f"**Parameters:** {LOADED.total_parameters:,} (counted from the loaded model)\n\n"
+                      f"**Training run:** `{run}`, best epoch {epoch}")
+    return f"""
+### Model
+EfficientNet-B0, pretrained on ImageNet and fine-tuned on HyperKvasir images.
+
+{model_part}
+
+### Data
+- **HyperKvasir** (labelled images, CC BY 4.0): 6 classes chosen for this project. Ulcerative colitis grades
+  and esophagitis grades are merged, so the model does not grade disease.
+- **Kvasir-Capsule** was used in the project for a second model and for cross-dataset tests; this website uses
+  the HyperKvasir model only.
+- One fixed 70 / 15 / 15 train / validation / test split, with near-duplicate images kept in one split.
+
+### Training setup
+- Images resized to 224 x 224 pixels and normalised with ImageNet statistics (the website does exactly the same).
+- Light augmentation for training only: flips, rotation up to 10 degrees, small colour changes.
+- Class-weighted cross-entropy loss, Adam optimiser; the epoch with the best validation macro-F1 is kept.
+
+### Test-set results
+{metrics_markdown()}
+
+### Heatmap
+Grad-CAM shows which regions raised the score of the predicted class. It explains the model, not the disease.
+"""
+
+
+LIMITS = """
+### Known limits
+- **Small datasets.** Some classes have only a few hundred training images.
+- **Two public datasets only.** The model learned from HyperKvasir images (one hospital in Norway); it was
+  not tested on images from other hospitals, endoscopes or video processors, where it may do much worse.
+- **It can be wrong**, also when it looks confident. A high probability is not a guarantee.
+- **Shortcut risk.** Many lower-GI images in HyperKvasir have a green position box and text in a corner.
+  The model may partly use such marks instead of the tissue. Check the heatmap: brightness on the corner box
+  is a warning sign.
+- **Only the classes it knows.** Any image is forced into one of its classes, even if it shows something else.
+- **Simple input checks.** The size, colour and contrast checks catch obvious non-endoscopy pictures, not all.
+
+**Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.**
+"""
+
+ABOUT_PROJECT = """
+### About the project
+A university machine-learning project on gastrointestinal endoscopy images:
+- **Part A:** classify findings (SVM baseline, EfficientNet-B0).
+- **Part B:** segment polyps (U-Net models).
+- **Cross-dataset tests:** train on one dataset, test on another, and report the drops honestly.
+- **Part C:** this website.
+
+**Author:** Your name
+
+Datasets: HyperKvasir (CC BY 4.0) and Kvasir-Capsule / KvasirCapsule-SEG (research and education use).
+The data is not included in this website.
+"""
+
+
+# ---------- the page ----------
+
+def build_demo() -> tuple[gr.Blocks, dict]:
+    """Build the page. Returns the Blocks and the theme/css settings (passed where this Gradio version wants them)."""
+    theme = gr.themes.Soft(primary_hue="teal", secondary_hue="blue", neutral_hue="slate", radius_size="lg",
+                           font=[gr.themes.GoogleFont("Inter"), "system-ui", "sans-serif"])
+    style = {"theme": theme, "css": (HERE / "style.css").read_text(encoding="utf-8")}
+    # Gradio 4-5 take theme and css in gr.Blocks(); Gradio 6 takes them in launch()
+    in_blocks = {k: v for k, v in style.items() if k in inspect.signature(gr.Blocks.__init__).parameters}
+    with gr.Blocks(title="Gut Endoscopy Finder", analytics_enabled=False, **in_blocks) as demo:
+        gr.HTML(f'<div class="gef-banner" role="note">{DISCLAIMER}</div>'
+                '<header class="gef-header"><h1>Gut Endoscopy Finder</h1>'
+                '<p>Upload an endoscopy image to see what a trained model thinks it shows, and where it looked.</p>'
+                '</header>')
+        with gr.Tabs():
+            with gr.Tab("Classify"):
+                with gr.Row(equal_height=False):
+                    with gr.Column(scale=1, elem_classes="gef-panel"):
+                        upload = gr.Image(type="filepath", label="Endoscopy image", sources=["upload", "clipboard"],
+                                          height=320)
+                        with gr.Row():
+                            clear_button = gr.Button("Clear", variant="secondary")
+                            submit_button = gr.Button("Submit", variant="primary")
+                        examples = sorted(p for p in EXAMPLES_DIR.glob("*")
+                                          if p.suffix.lower() in {".jpg", ".jpeg", ".png"})[:6]
+                        if examples:            # hidden when app/examples/ has no images
+                            gr.Examples([[str(p)] for p in examples], inputs=[upload], label="Example images")
+                    with gr.Column(scale=2, elem_classes="gef-panel"):
+                        summary = gr.HTML(PLACEHOLDER)
+                        labels = gr.Label(num_top_classes=3, label="Top-3 classes", elem_classes="gef-label")
+                        with gr.Row():
+                            shown = gr.Image(label="Your image", interactive=False, height=300)
+                            overlay = gr.Image(label="Grad-CAM heatmap (bright = most influence)",
+                                               interactive=False, height=300)
+            with gr.Tab("About the model"):
+                gr.Markdown(about_model_markdown(), elem_classes="gef-text")
+            with gr.Tab("Known limits"):
+                gr.Markdown(LIMITS, elem_classes="gef-text")
+            with gr.Tab("About the project"):
+                gr.Markdown(ABOUT_PROJECT, elem_classes="gef-text")
+        gr.HTML(f'<footer class="gef-footer">{DISCLAIMER}</footer>')
+
+        submit_button.click(classify, inputs=upload, outputs=[shown, overlay, labels, summary])
+        clear_button.click(clear, outputs=[upload, shown, overlay, labels, summary])
+    in_launch = {k: v for k, v in style.items() if k not in in_blocks}
+    return demo, in_launch
+
+
+if __name__ == "__main__":
+    demo, launch_style = build_demo()
+    demo.queue(max_size=20).launch(**launch_style)

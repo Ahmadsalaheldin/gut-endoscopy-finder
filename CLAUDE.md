@@ -50,6 +50,8 @@ Overlapping classes between the two datasets: Polyp and Pylorus. Others have dif
 **Cross-dataset tests (the unique angle).** Part A: train on one dataset, test on the other, on shared classes. Part B: train on HyperKvasir, test on PolypGen and KvasirCapsule-SEG, then fine-tune with a little PolypGen data. Expect big drops and explain them (domain shift, imbalance, shortcuts, tiny test sets).
 
 **Part C, website.** A Gradio app, hosted free on Hugging Face Spaces for a public link. The user uploads an endoscopy image and sees: top-3 class probabilities, a Grad-CAM heatmap, and a polyp mask overlay, plus the disclaimer and a short "how it works" and "known limits" section. Show the cross-dataset results honestly on a results page. Keep the dataset itself out of the repo; only the trained weights go in.
+- Part C code: `app/app.py` (Gradio page), `app/inference.py` (model, checks, Grad-CAM; reuses `src/data.py`, `src/models_cls.py`, `src/gradcam.py`), `app/style.css`, `app/tests_smoke.py`. Weights: `src/export_for_app.py` turns a `*_best.pt` checkpoint into `models/hyperkvasir_efficientnet_b0.pt` + `models/classes.json` (committed; Git LFS on Hugging Face).
+- The website refuses unreadable, tiny, one-colour and grey-scale images, warns below 60% top probability, and never shows a stack trace. Author in "About the project" is still the placeholder "Your name".
 
 ## Where things run
 The laptop (MSI, Intel Core i7, 32 GB RAM) has no NVIDIA GPU. Write code, run the website, and write the report in VS Code. Train models in Google Colab (T4 GPU). Code lives in this folder; Colab runs it; weights, figures, and tables are saved to Google Drive after every run and copied back here. Save checkpoints often, because free Colab sessions disconnect.
@@ -81,7 +83,8 @@ src/         download_*.py, count_classes.py, clean_data.py, make_splits.py,
              data.py, models_cls.py, svm_baseline.py, train_cnn.py, evaluate.py, gradcam.py, show_overlay_mask.py,
              data_seg.py, models_seg.py, train_seg.py, evaluate_seg.py
 notebooks/   Colab notebooks
-app/         app.py (Gradio), weights/
+app/         app.py (Gradio), inference.py, style.css, tests_smoke.py, examples/
+models/      exported website weights (committed)
 results/     tables and figures
 report/
 ```
