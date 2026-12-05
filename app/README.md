@@ -18,6 +18,8 @@ Upload one endoscopy image. An EfficientNet-B0 model fine-tuned on HyperKvasir s
 a Grad-CAM heatmap of where it looked, and a warning when it is unsure (top probability below 60%).
 University machine-learning project. The datasets are not included.
 
+Trained on the HyperKvasir dataset (Borgli et al., CC BY 4.0). Research and teaching demo only.
+
 ## Files the Space needs
 The Space root must contain:
 - `app.py`, `inference.py`, `style.css`, `requirements.txt`, `README.md`, and `examples/` (optional) from `app/`

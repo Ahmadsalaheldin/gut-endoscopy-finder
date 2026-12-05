@@ -1,6 +1,12 @@
 # Datasets: never commit them (licenses forbid redistribution, and they are huge)
 data/
 
+# Website example images: dataset images, kept on disk only (the folder itself is kept by .gitkeep)
+app/examples/*.jpg
+app/examples/*.jpeg
+app/examples/*.png
+!app/examples/.gitkeep
+
 # Downloaded archives
 *.zip
 *.tar.gz
