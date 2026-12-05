@@ -14,21 +14,27 @@ RESULTS = ROOT / "results"                      # splits.csv and clean_images.cs
 SIZE = 224                                      # every image becomes 224 x 224 pixels
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]   # ImageNet colour statistics: what pretrained models expect
 
-# HyperKvasir overlay box (green camera-position box + text), as shares of width and height:
-# (left, top, right, bottom). Shares, not pixels, because HyperKvasir images have different sizes.
-# NOT CHOSEN YET: set it after looking at sample images (src/show_overlay_mask.py), then log the choice.
-OVERLAY_BOX = None
+# HyperKvasir overlay rectangles, painted black only when mask_overlay=True (the overlay-mask experiment).
+# Each rectangle is (left, top, right, bottom) as shares of width and height (0-1), not pixels,
+# because HyperKvasir images have different sizes.
+# Values read from results/overlay_samples_grid.png (12 training images with a 10% grid).
+OVERLAY_BOX = [
+    (0.00, 0.66, 0.35, 1.00),                   # green camera-position box (bottom left)
+    (0.00, 0.08, 0.27, 0.70),                   # patient-info text block (left side)
+    (0.92, 0.75, 1.00, 0.90),                   # small magnet icon (right side)
+]
 
 
 def open_image(path, mask_overlay=False):
-    """Open an image as RGB. With mask_overlay, paint the overlay box black (before any resizing)."""
+    """Open an image as RGB. With mask_overlay, paint every overlay rectangle black (before any resizing)."""
     image = Image.open(ROOT / path).convert("RGB")
     if mask_overlay:
-        if OVERLAY_BOX is None:
+        if not OVERLAY_BOX:
             raise ValueError("OVERLAY_BOX is not set yet in src/data.py")
         w, h = image.size
-        left, top, right, bottom = OVERLAY_BOX
-        ImageDraw.Draw(image).rectangle([left * w, top * h, right * w, bottom * h], fill="black")
+        draw = ImageDraw.Draw(image)
+        for left, top, right, bottom in OVERLAY_BOX:
+            draw.rectangle([left * w, top * h, right * w, bottom * h], fill="black")
     return image
 
 
