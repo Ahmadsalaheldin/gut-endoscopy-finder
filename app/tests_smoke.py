@@ -26,8 +26,8 @@ def sample_image() -> Image.Image:
     if len(sys.argv) > 1:
         return Image.open(sys.argv[1]).convert("RGB")
     rng = np.random.default_rng(0)
-    pixels = np.zeros((480, 600, 3), dtype=np.float32)
-    pixels[..., 0], pixels[..., 1], pixels[..., 2] = 180, 90, 80
+    shade = np.linspace(0.4, 1.0, 600)[None, :] * np.linspace(0.5, 1.0, 480)[:, None]   # dark-to-bright structure
+    pixels = np.stack([220 * shade, 110 * shade, 95 * shade], axis=2).astype(np.float32)   # reddish tissue colours
     pixels += rng.normal(0, 25, pixels.shape)
     return Image.fromarray(pixels.clip(0, 255).astype(np.uint8))
 
