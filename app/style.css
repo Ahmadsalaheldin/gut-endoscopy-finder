@@ -18,7 +18,12 @@
   --gef-radius: 16px;
 }
 
+/* Always the light look, also when the browser or Gradio adds the .dark class */
+html, body, gradio-app, .dark, .dark body { background: var(--gef-page) !important; color-scheme: light; }
 .gradio-container { background: var(--gef-page) !important; max-width: 1200px !important; margin: 0 auto; }
+
+/* Hide Gradio's own footer links (Use via API, Built with Gradio, Settings); our disclaimer footer stays */
+.gradio-container footer { display: none !important; }
 .gradio-container, .gef-text { color: var(--gef-ink); font-size: 16px; line-height: 1.55; }
 
 /* Permanent disclaimer banner */
@@ -40,8 +45,10 @@
 /* Panels and cards */
 .gef-panel { background: var(--gef-surface); border-radius: var(--gef-radius); padding: 16px !important;
              box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06); gap: 14px; }
+.gef-panel .block { border: 1px solid #dbe4ee !important; background: #f8fafc !important; }   /* box edges */
 .gef-card { border-radius: 14px; padding: 16px 18px; background: var(--gef-surface); }
 .gef-placeholder { border: 2px dashed #cbd5e1; color: var(--gef-muted); text-align: center; padding: 28px 18px; }
+.gef-key { font-weight: 700; color: var(--gef-teal-dark) !important; }   /* "Submit" in the placeholder */
 .gef-result { border-left: 6px solid var(--gef-teal); background: linear-gradient(90deg, #f0fdfa, #ffffff); }
 .gef-sentence { font-size: 1.2rem; margin: 0 0 12px 0; color: var(--gef-ink); }
 .gef-sentence strong { color: var(--gef-teal-dark); }

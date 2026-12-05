@@ -23,7 +23,15 @@ DISCLAIMER = "Research and teaching demo only. Not a medical device. Not for dia
 EXAMPLES_DIR = HERE / "examples"
 RESULTS_DIR = ROOT / "results"
 PLACEHOLDER = ('<div class="gef-card gef-placeholder">Upload an endoscopy image and press '
-               '<strong>Submit</strong>. The result appears here.</div>')
+               '<span class="gef-key">Submit</span>. The result appears here.</div>')
+# Runs in the browser when the page opens: switch Gradio to its light theme (adds ?__theme=light once)
+FORCE_LIGHT = """() => {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('__theme') !== 'light') {
+    url.searchParams.set('__theme', 'light');
+    window.location.replace(url.href);
+  }
+}"""
 
 # Load the model ONCE when the app starts; if it fails, the app still opens and explains why
 LOADED: LoadedModel | None = None
@@ -182,7 +190,12 @@ def build_demo() -> tuple[gr.Blocks, dict]:
     """Build the page. Returns the Blocks and the theme/css settings (passed where this Gradio version wants them)."""
     theme = gr.themes.Soft(primary_hue="teal", secondary_hue="blue", neutral_hue="slate", radius_size="lg",
                            font=[gr.themes.GoogleFont("Inter"), "system-ui", "sans-serif"])
-    style = {"theme": theme, "css": (HERE / "style.css").read_text(encoding="utf-8")}
+    # Always light: give every dark-mode colour the same value as its light-mode colour,
+    # so the page looks the same even if the browser asks for dark mode
+    for name in dir(theme):
+        if name.endswith("_dark") and hasattr(theme, name.removesuffix("_dark")):
+            setattr(theme, name, getattr(theme, name.removesuffix("_dark")))
+    style = {"theme": theme, "css": (HERE / "style.css").read_text(encoding="utf-8"), "js": FORCE_LIGHT}
     # Gradio 4-5 take theme and css in gr.Blocks(); Gradio 6 takes them in launch()
     in_blocks = {k: v for k, v in style.items() if k in inspect.signature(gr.Blocks.__init__).parameters}
     with gr.Blocks(title="Gut Endoscopy Finder", analytics_enabled=False, **in_blocks) as demo:
@@ -216,7 +229,7 @@ def build_demo() -> tuple[gr.Blocks, dict]:
                 gr.Markdown(LIMITS, elem_classes="gef-text")
             with gr.Tab("About the project"):
                 gr.Markdown(ABOUT_PROJECT, elem_classes="gef-text")
-        gr.HTML(f'<footer class="gef-footer">{DISCLAIMER}</footer>')
+        gr.HTML(f'<div class="gef-footer" role="contentinfo">{DISCLAIMER}</div>')   # our own footer
 
         submit_button.click(classify, inputs=upload, outputs=[shown, overlay, labels, summary])
         clear_button.click(clear, outputs=[upload, shown, overlay, labels, summary])
@@ -226,4 +239,7 @@ def build_demo() -> tuple[gr.Blocks, dict]:
 
 if __name__ == "__main__":
     demo, launch_style = build_demo()
-    demo.queue(max_size=20).launch(**launch_style)
+    # footer_links=[]: no "Use via API", "Built with Gradio" or "Settings" links (Gradio 6; older versions: show_api)
+    extra = {"footer_links": []} if "footer_links" in inspect.signature(gr.Blocks.launch).parameters \
+        else {"show_api": False}
+    demo.queue(max_size=20).launch(**launch_style, **extra)
