@@ -14,7 +14,7 @@ import gradio as gr
 import pandas as pd
 
 from inference import (HERE, LOW_CONFIDENCE, ROOT, InputProblem, LoadedModel, check_endoscopy_like,
-                       load_model, nice_name, open_upload, predict)
+                       format_percent, load_model, nice_name, open_upload, predict, top_k)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("gut-endoscopy-finder")
@@ -24,6 +24,8 @@ EXAMPLES_DIR = HERE / "examples"
 RESULTS_DIR = ROOT / "results"
 PLACEHOLDER = ('<div class="gef-card gef-placeholder">Upload an endoscopy image and press '
                '<span class="gef-key">Submit</span>. The result appears here.</div>')
+TOP3_EMPTY = '<div class="gef-card gef-top3"><p class="gef-top3-title">Top-3 classes</p><p class="gef-small">No result yet.</p></div>'
+CONFIDENCE_NOTE = "Confidence is how sure the model is, not how often it is right. A model can be sure and still wrong."
 # Runs in the browser when the page opens: switch Gradio to its light theme (adds ?__theme=light once)
 FORCE_LIGHT = """() => {
   const url = new URL(window.location.href);
@@ -56,7 +58,7 @@ def message(text: str, kind: str = "info") -> str:
 
 def result_card(top_class: str, top_probability: float, low_confidence: bool) -> str:
     """The plain-language sentence, a coloured confidence bar, and the low-confidence warning if needed."""
-    percent = round(100 * top_probability)
+    percent = html.escape(format_percent(top_probability))   # "<0.1%" must be escaped in HTML
     level = "low" if low_confidence else "high"
     warning = ""
     if low_confidence:
@@ -65,27 +67,35 @@ def result_card(top_class: str, top_probability: float, low_confidence: bool) ->
                    'caution.</div>')
     return (f'<div class="gef-card gef-result">'
             f'<p class="gef-sentence">The model thinks this looks most like: '
-            f'<strong>{html.escape(nice_name(top_class))}</strong> ({percent}%)</p>'
-            f'<div class="gef-conf" aria-label="Confidence {percent} percent">'
-            f'<div class="gef-conf-fill gef-conf-{level}" style="width:{percent}%"></div></div>'
-            f'<p class="gef-conf-label">Confidence of the top class: {percent}%</p>{warning}'
-            f'<p class="gef-small">Bright areas in the heatmap influenced the prediction most. '
-            f'{DISCLAIMER}</p></div>')
+            f'<strong>{html.escape(nice_name(top_class))}</strong> ({percent})</p>'
+            f'<div class="gef-conf" aria-label="Confidence {percent}">'
+            f'<div class="gef-conf-fill gef-conf-{level}" style="width:{100 * top_probability:.1f}%"></div></div>'
+            f'<p class="gef-conf-label">Confidence of the top class: {percent}</p>'
+            f'<p class="gef-small">{CONFIDENCE_NOTE}</p>{warning}</div>')
+
+
+def top3_card(probabilities: dict[str, float]) -> str:
+    """Top-3 classes, each with a one-decimal percentage and a thin bar."""
+    rows = "".join(
+        f'<li><div class="gef-top3-row"><span>{html.escape(nice_name(c))}</span>'
+        f'<span class="gef-top3-pct">{html.escape(format_percent(p))}</span></div>'
+        f'<div class="gef-top3-bar"><div style="width:{100 * p:.1f}%"></div></div></li>'
+        for c, p in top_k(probabilities))
+    return f'<div class="gef-card gef-top3"><p class="gef-top3-title">Top-3 classes</p><ol>{rows}</ol></div>'
 
 
 # ---------- what the buttons do ----------
 
 def classify(path: str | None):
-    """Submit button: returns (shown image, Grad-CAM overlay, top-3 label, result HTML). Never raises."""
-    empty = (None, None, None)
+    """Submit button: returns (shown image, Grad-CAM overlay, top-3 HTML, result HTML). Never raises."""
+    empty = (None, None, TOP3_EMPTY)
     if LOADED is None:
         return (*empty, message(LOAD_ERROR, "error"))
     try:
         image = open_upload(path)               # unreadable or missing file -> InputProblem
         check_endoscopy_like(image)             # too small, one colour, grey-scale -> InputProblem
         result = predict(LOADED, image)
-        labels = {nice_name(c): p for c, p in result.probabilities.items()}
-        return (result.display_image, result.overlay, labels,
+        return (result.display_image, result.overlay, top3_card(result.probabilities),
                 result_card(result.top_class, result.top_probability, result.low_confidence))
     except InputProblem as problem:             # a problem with the image: explain it
         return (*empty, message(str(problem), "warning"))
@@ -96,7 +106,7 @@ def classify(path: str | None):
 
 def clear():
     """Clear button: empty the upload and every result."""
-    return None, None, None, None, PLACEHOLDER
+    return None, None, None, TOP3_EMPTY, PLACEHOLDER
 
 
 # ---------- tab texts ----------
@@ -160,6 +170,8 @@ LIMITS = """
 - **Two public datasets only.** The model learned from HyperKvasir images (one hospital in Norway); it was
   not tested on images from other hospitals, endoscopes or video processors, where it may do much worse.
 - **It can be wrong**, also when it looks confident. A high probability is not a guarantee.
+- **Confidence is not accuracy.** The percentage says how sure the model is, not how often it is right.
+  A model can be sure and still wrong.
 - **Shortcut risk.** Many lower-GI images in HyperKvasir have a green position box and text in a corner.
   The model may partly use such marks instead of the tissue. Check the heatmap: brightness on the corner box
   is a warning sign.
@@ -218,11 +230,11 @@ def build_demo() -> tuple[gr.Blocks, dict]:
                             gr.Examples([[str(p)] for p in examples], inputs=[upload], label="Example images")
                     with gr.Column(scale=2, elem_classes="gef-panel"):
                         summary = gr.HTML(PLACEHOLDER)
-                        labels = gr.Label(num_top_classes=3, label="Top-3 classes", elem_classes="gef-label")
+                        labels = gr.HTML(TOP3_EMPTY)    # top-3 classes with one-decimal percentages
                         with gr.Row():
                             shown = gr.Image(label="Your image", interactive=False, height=300)
-                            overlay = gr.Image(label="Grad-CAM heatmap (bright = most influence)",
-                                               interactive=False, height=300)
+                            overlay = gr.Image(label="Grad-CAM heatmap", interactive=False, height=300)
+                        gr.HTML('<p class="gef-caption">Bright areas influenced the prediction most.</p>')
             with gr.Tab("About the model"):
                 gr.Markdown(about_model_markdown(), elem_classes="gef-text")
             with gr.Tab("Known limits"):

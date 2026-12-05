@@ -53,7 +53,16 @@ html, body, gradio-app, .dark, .dark body { background: var(--gef-page) !importa
 .gef-sentence { font-size: 1.2rem; margin: 0 0 12px 0; color: var(--gef-ink); }
 .gef-sentence strong { color: var(--gef-teal-dark); }
 .gef-small { font-size: 0.88rem; color: var(--gef-muted); margin: 12px 0 0 0; }
-.gef-label { border-radius: 14px; }
+.gef-caption { font-size: 0.88rem; color: var(--gef-muted); text-align: center; margin: 2px 0 0 0; }
+
+/* Top-3 classes: name, one-decimal percentage, thin bar */
+.gef-top3-title { font-weight: 700; color: var(--gef-teal-dark); margin: 0 0 8px 0; }
+.gef-top3 ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.gef-top3-row { display: flex; justify-content: space-between; color: var(--gef-ink); }
+.gef-top3-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
+.gef-top3-bar { height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+.gef-top3-bar > div { height: 100%; background: linear-gradient(90deg, var(--gef-teal), var(--gef-blue)); border-radius: 999px; }
+.gef-top3 li:not(:first-child) .gef-top3-bar > div { background: #94a3b8; }   /* runners-up in grey */
 
 /* Confidence bar: teal when confident, amber when below the threshold */
 .gef-conf { height: 14px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }

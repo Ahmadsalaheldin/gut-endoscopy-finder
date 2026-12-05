@@ -127,6 +127,19 @@ def predict(loaded: LoadedModel, image: Image.Image) -> Result:
                   display, make_overlay(display, heatmap), heatmap)
 
 
+def format_percent(probability: float) -> str:
+    """Probability -> text with one decimal, never '100.0%' (capped at 99.9%) and tiny values as '<0.1%'."""
+    percent = round(100 * probability, 1)
+    if percent < 0.1:
+        return "<0.1%"
+    return f"{min(percent, 99.9):.1f}%"
+
+
+def top_k(probabilities: dict[str, float], k: int = 3) -> list[tuple[str, float]]:
+    """The k most likely classes with their probabilities, highest first."""
+    return sorted(probabilities.items(), key=lambda item: item[1], reverse=True)[:k]
+
+
 def nice_name(name: str) -> str:
     """Class folder name -> readable words, e.g. 'z-line' stays, 'ulcerative-colitis' -> 'ulcerative colitis'."""
     return name if name == "z-line" else name.replace("-", " ")

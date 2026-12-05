@@ -74,6 +74,10 @@ def main() -> None:
             except InputProblem as problem:
                 print("refused:", problem)
         check_endoscopy_like(image)             # the sample itself must pass
+        # 7. percentages: one decimal, capped at 99.9%, tiny values as <0.1%
+        cases = {0.87: "87.0%", 0.9986: "99.9%", 1.0: "99.9%", 0.0004: "<0.1%", 0.00051: "0.1%", 0.123: "12.3%"}
+        for value, expected in cases.items():
+            assert inference.format_percent(value) == expected, f"format_percent({value}) gave {inference.format_percent(value)}"
     print("All smoke tests passed.")
 
 
