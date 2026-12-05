@@ -4,7 +4,7 @@ University ML project, shown to a doctor. Goal: classify gastrointestinal findin
 
 ## Rules for working on this project
 - The student must be able to explain every line in a presentation. Keep code short, simple, and commented. No clever tricks.
-- Work in bigger steps. Ask only when a real decision is needed. Keep explanations to 3 short lines.
+- Work in bigger steps. Ask only when a real decision is needed.
 - Never fake or round up results. Report real numbers, including failures.
 - Research project only, not a diagnostic tool. Every page and report carries that disclaimer.
 - Python and PyTorch. Training runs on a GPU (Colab T4, or the laptop if it has an NVIDIA GPU: check first).
