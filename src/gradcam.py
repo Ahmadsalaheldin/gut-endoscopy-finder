@@ -1,7 +1,7 @@
-# Grad-CAM heatmaps for EfficientNet-B0: where in the image the model "looked" for its prediction.
+# Grad-CAM heatmaps for the Part A CNNs (EfficientNet-B0, ResNet50, small CNN): where in the image the model "looked" for its prediction.
 # Uses a few correct and a few wrong test images per class (from evaluate.py's predictions)
 # and saves two PNG grids: one for correct, one for wrong predictions.
-# Run after evaluate.py:  python src/gradcam.py --dataset hyperkvasir --run efficientnet
+# Run after evaluate.py:  python src/gradcam.py --dataset hyperkvasir --run <run name printed by train_cnn.py>
 # Research project only, not a diagnostic tool.
 
 import argparse
@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
 from data import ROOT, SIZE, EndoscopyDataset, open_image, suffix
-from models_cls import build_efficientnet
+from models_cls import build_classifier, cam_layer
 
 
 
@@ -21,10 +21,10 @@ def gradcam_heatmap(model, image, target, device="cpu"):
     store = {}
 
     def save_output(module, inputs, output):
-        store["activation"] = output                           # feature maps of the last conv block (1280 x 7 x 7)
+        store["activation"] = output                           # feature maps of the last conv block (e.g. 1280 x 7 x 7)
         output.register_hook(lambda grad: store.update(gradient=grad))   # their gradient, during backward()
 
-    handle = model.features[-1].register_forward_hook(save_output)
+    handle = cam_layer(model).register_forward_hook(save_output)
     try:
         with torch.enable_grad():                              # gradients are needed, even inside inference code
             model.zero_grad()
@@ -34,7 +34,7 @@ def gradcam_heatmap(model, image, target, device="cpu"):
         handle.remove()                                        # never leave the hook on the model
     weights = store["gradient"].mean(dim=(2, 3), keepdim=True) # importance of each feature map
     cam = torch.relu((weights * store["activation"]).sum(dim=1, keepdim=True))    # weighted sum, keep positive
-    cam = F.interpolate(cam, size=tuple(image.shape[-2:]), mode="bilinear")[0, 0] # 7x7 -> image size
+    cam = F.interpolate(cam, size=tuple(image.shape[-2:]), mode="bilinear")[0, 0] # e.g. 7x7 -> image size
     return (cam / (cam.max() + 1e-8)).detach().cpu().numpy()   # scale to 0-1
 
 
@@ -55,7 +55,7 @@ if __name__ == "__main__":
     # Step 2: load the best model, the test set, and the saved test predictions
     saved = torch.load(checkpoints / f"{name}_best.pt", map_location=device)
     classes = saved["classes"]
-    model = build_efficientnet(len(classes), saved["dropout"], pretrained=False)
+    model = build_classifier(saved.get("arch", "efficientnet"), len(classes), saved["dropout"], pretrained=False)   # old runs: EfficientNet
     model.load_state_dict(saved["model"])
     model.to(device).eval()
     test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)

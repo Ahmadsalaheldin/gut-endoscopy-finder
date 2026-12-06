@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import torch
 from torch.utils.data import DataLoader
-from data import ROOT
+from data import ROOT, WORKERS
 from data_seg import SegDataset
 from models_seg import build_seg_model, make_loss, seg_metrics
 
@@ -34,8 +34,8 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 # Step 2: data: HyperKvasir train (with augmentation) and val (without)
 train_set = SegDataset("hyperkvasir", "train", augment=True)
 val_set = SegDataset("hyperkvasir", "val")
-train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
-val_loader = DataLoader(val_set, batch_size=args.batch_size, num_workers=2, pin_memory=True)
+train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, num_workers=WORKERS, pin_memory=True)
+val_loader = DataLoader(val_set, batch_size=args.batch_size, num_workers=WORKERS, pin_memory=True)
 print(f"{name}: train {len(train_set)}, val {len(val_set)} images, device {device}")
 
 # Step 3: model, loss, optimiser (Adam)

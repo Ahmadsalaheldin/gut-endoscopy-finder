@@ -1,65 +1,45 @@
 # Test-set evaluation of one Part A model, run once after training.
 # Writes: test predictions, per-class precision/recall/F1/ROC-AUC, summary (accuracy, macro-F1, MCC,
-# ROC-AUC), confusion matrices (raw counts and row-normalised), loss/accuracy curves, parameter counts.
-# Run:  python src/evaluate.py --dataset hyperkvasir --model efficientnet --run efficientnet
+# ROC-AUC), confusion matrices (raw counts and row-normalised), parameter counts, and curves:
+# loss/accuracy per epoch for the CNNs, validation macro-F1 per C for the two SVMs.
+# Models: svm (colour + HOG), cnnsvm (CNN features + SVM), efficientnet, smallcnn, resnet50.
+# Run:  python src/evaluate.py --dataset hyperkvasir --model efficientnet --run <run name printed by train_cnn.py>
 #       python src/evaluate.py --dataset hyperkvasir --model svm
 # Research project only, not a diagnostic tool.
 
 import argparse
 from pathlib import Path
-import joblib
 import numpy as np
 import pandas as pd
 import torch
 import matplotlib.pyplot as plt
-from torch.utils.data import DataLoader
 from sklearn.metrics import (accuracy_score, classification_report, confusion_matrix, ConfusionMatrixDisplay,
                              f1_score, matthews_corrcoef, roc_auc_score)
-from data import ROOT, EndoscopyDataset, suffix
-from models_cls import build_efficientnet, count_parameters
-from svm_baseline import features_of
+from data import ROOT, EndoscopyDataset
+from hparams import CNNSVM_RUN
+from predict import ALL_MODELS, load_classifier
 
 plt.rcParams.update({"font.size": 12})                         # large, readable text in every figure
 
 # Step 1: options
 parser = argparse.ArgumentParser()
 parser.add_argument("--dataset", required=True, choices=["hyperkvasir", "kvasir_capsule"])
-parser.add_argument("--model", required=True, choices=["svm", "efficientnet"])
-parser.add_argument("--run", default="efficientnet")           # run name used by train_cnn.py
+parser.add_argument("--model", required=True, choices=ALL_MODELS)
+parser.add_argument("--run", default="")                       # run name printed by train_cnn.py (CNNs only)
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
 parser.add_argument("--mask_overlay", action="store_true")     # test a model trained with the overlay masked
 args = parser.parse_args()
-name = (f"{args.dataset}_svm" if args.model == "svm" else f"{args.dataset}_{args.run}") + suffix(args.mask_overlay)
+run = CNNSVM_RUN if args.model == "cnnsvm" else args.run   # the CNN-SVM has one fixed run name
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 results.mkdir(parents=True, exist_ok=True)
+device = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Step 2: load the trained model and get its probabilities for every test image
-if args.model == "svm":
-    saved = joblib.load(checkpoints / f"{name}.joblib")
-    classes = saved["classes"]
-    test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)
-    probs = saved["model"].predict_proba(features_of(test_set))
-    svc = saved["model"][-1]                                   # the SVM inside the pipeline
-    params = {"total_parameters": svc.support_vectors_.size + svc.dual_coef_.size + svc.intercept_.size,
-              "trainable_parameters": svc.dual_coef_.size + svc.intercept_.size,
-              "note": "SVM: stored support vectors + learned coefficients"}
-else:
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    saved = torch.load(checkpoints / f"{name}_best.pt", map_location=device)
-    classes = saved["classes"]
-    model = build_efficientnet(len(classes), saved["dropout"], pretrained=False)
-    model.load_state_dict(saved["model"])
-    model.to(device).eval()
-    test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)
-    with torch.no_grad():
-        batches = [torch.softmax(model(x.to(device)), dim=1).cpu() for x, _ in DataLoader(test_set, batch_size=64)]
-    probs = torch.cat(batches).numpy()
-    total, trainable = count_parameters(model)
-    params = {"total_parameters": total, "trainable_parameters": trainable,
-              "note": f"EfficientNet-B0, best epoch {saved['epoch']}"}
+name, classes, predict, params = load_classifier(args.dataset, args.model, run, checkpoints, args.mask_overlay, device)
+test_set = EndoscopyDataset(args.dataset, "test", classes, args.mask_overlay)
+probs, y_pred = predict(test_set)                              # probabilities and the chosen class (see predict.py)
 y_true = np.array(test_set.labels)
-y_pred = probs.argmax(axis=1)                                  # predicted class = highest probability
 labels = list(range(len(classes)))
 print(f"{name}: {len(test_set)} test images")
 
@@ -106,9 +86,22 @@ for normalize, kind, fmt in [(None, "counts", "d"), ("true", "normalised", ".2f"
     fig.savefig(results / f"{name}_confusion_{kind}.png", dpi=150)
     plt.close(fig)
 
-# Step 7: training curves (EfficientNet only; the SVM has no epochs)
-history_file = results / f"{name}_history.csv"
-if args.model == "efficientnet" and history_file.exists():
+# Step 7: training curves. CNNs: loss and accuracy per epoch. SVMs have no epochs: validation macro-F1 per C.
+history_file, tuning_file = results / f"{name}_history.csv", results / f"{name}_tuning.csv"
+if args.model in ["svm", "cnnsvm"] and tuning_file.exists():
+    tuning = pd.read_csv(tuning_file)
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.plot(tuning["C"], tuning["val_macro_f1"], color="#f47230", linewidth=2, marker="o", label="validation")
+    ax.set_xscale("log")                                       # C values 0.1, 1, 10 equally spaced
+    ax.set_xlabel("C (how strictly the SVM fits the training data)")
+    ax.set_ylabel("Macro-F1")
+    ax.set_title(f"{name}: validation macro-F1 per C")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    fig.savefig(results / f"{name}_tuning_curve.png", dpi=150)
+    plt.close(fig)
+if args.model not in ["svm", "cnnsvm"] and history_file.exists():
     history = pd.read_csv(history_file)
     for metric, label in [("loss", "Loss"), ("acc", "Accuracy")]:
         fig, ax = plt.subplots(figsize=(7, 4.5))

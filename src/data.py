@@ -2,6 +2,7 @@
 # Reads the one shared split table, so every image stays in its assigned split.
 # Research project only, not a diagnostic tool.
 
+import os                                       # built-in: which operating system
 from pathlib import Path                        # built-in: file and folder paths
 import numpy as np                              # arrays of numbers
 import pandas as pd                             # tables
@@ -13,6 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent   # project folder (one level abov
 RESULTS = ROOT / "results"                      # splits.csv and clean_images.csv are read from here
 SIZE = 224                                      # every image becomes 224 x 224 pixels
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]   # ImageNet colour statistics: what pretrained models expect
+# DataLoader helper processes: 2 on Colab (Linux). Windows cannot start them from our scripts, so 0 there.
+WORKERS = 0 if os.name == "nt" else 2
 
 # HyperKvasir overlay rectangles, painted black only when mask_overlay=True (the overlay-mask experiment).
 # Each rectangle is (left, top, right, bottom) as shares of width and height (0-1), not pixels,
