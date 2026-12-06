@@ -3,7 +3,7 @@
 # Writes: per-image and mean Dice / IoU / precision / recall, parameter counts, loss and Dice curves,
 # and overlay figures (image, true mask, predicted mask) for the best, median and worst images.
 # Metrics are computed on the 256 x 256 masks the model works with.
-# Run:  python src/evaluate_seg.py --run seg_unet_resnet34_bce_dice_lr0.0001_bs16
+# Run:  python src/evaluate_seg.py --run seg_unet_resnet34_bce_dice_lr0.0001_bs16_ep30
 # Research project only, not a diagnostic tool.
 
 import argparse

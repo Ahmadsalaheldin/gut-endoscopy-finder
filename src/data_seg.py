@@ -32,7 +32,8 @@ def mask_path(image_path):
     raise FileNotFoundError(f"No mask folder next to {image_path.parent}")
 
 
-# The same random flip and rotation for image and mask; colour jitter changes the image only
+# The same random flip and rotation for image and mask (the mask is rotated with nearest-neighbour,
+# so it stays 0/1); colour jitter changes the image only. Validation and test images are never augmented.
 AUGMENT = v2.Compose([v2.RandomHorizontalFlip(), v2.RandomVerticalFlip(),
                       v2.RandomRotation(15), v2.ColorJitter(0.1, 0.1, 0.1)])
 
@@ -48,10 +49,11 @@ class SegDataset(torch.utils.data.Dataset):
         return len(self.rows)
 
     def __getitem__(self, i):
-        # Step 1: open and resize; the mask is thresholded at 128 -> pure 0 / 1
+        # Step 1: open and resize; the mask uses nearest-neighbour (no new grey values) and is then
+        # thresholded at 128 -> pure 0 / 1 (the JPEG masks already have some grey pixels)
         path = self.rows.loc[i, "path"]
         image = Image.open(ROOT / path).convert("RGB").resize((SIZE, SIZE), Image.BILINEAR)
-        mask = Image.open(mask_path(path)).convert("L").resize((SIZE, SIZE), Image.BILINEAR)
+        mask = Image.open(mask_path(path)).convert("L").resize((SIZE, SIZE), Image.NEAREST)
         image = tv_tensors.Image(v2.functional.pil_to_tensor(image))                     # 3 x H x W, 0-255
         mask = tv_tensors.Mask((v2.functional.pil_to_tensor(mask) >= 128).to(torch.uint8))  # 1 x H x W, 0/1
         # Step 2: training only: random changes, the same for image and mask

@@ -24,7 +24,7 @@ parser.add_argument("--epochs", type=int, default=30)          # passes over the
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
 args = parser.parse_args()
-name = f"seg_{args.model}_{args.loss.replace('+', '_')}_lr{args.lr}_bs{args.batch_size}"
+name = f"seg_{args.model}_{args.loss.replace('+', '_')}_lr{args.lr}_bs{args.batch_size}_ep{args.epochs}"
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 checkpoints.mkdir(parents=True, exist_ok=True)
 results.mkdir(parents=True, exist_ok=True)

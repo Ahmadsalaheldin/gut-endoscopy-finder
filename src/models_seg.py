@@ -66,12 +66,14 @@ def make_loss(name):
 
 def seg_metrics(logits, masks, eps=1e-7):
     """Per-image Dice, IoU, precision, recall of the 0/1 prediction (pixel is polyp if probability > 0.5).
-    eps: an image with no polyp and no prediction gets Dice and IoU 1, precision and recall 0."""
+    eps avoids dividing by zero. An image with no polyp where the model also predicts nothing is a
+    correct answer: all four scores are 1 there."""
     pred = (logits > 0).float()                                  # logit > 0 is the same as probability > 0.5
     tp = (pred * masks).sum(dim=(1, 2, 3))                       # polyp pixels found
     fp = (pred * (1 - masks)).sum(dim=(1, 2, 3))                 # background marked as polyp
     fn = ((1 - pred) * masks).sum(dim=(1, 2, 3))                 # polyp pixels missed
+    perfect = (tp + fp + fn) == 0                                # no polyp, nothing predicted
     return {"dice": ((2 * tp + eps) / (2 * tp + fp + fn + eps)).tolist(),
             "iou": ((tp + eps) / (tp + fp + fn + eps)).tolist(),
-            "precision": (tp / (tp + fp + eps)).tolist(),
-            "recall": (tp / (tp + fn + eps)).tolist()}
+            "precision": torch.where(perfect, 1.0, tp / (tp + fp + eps)).tolist(),
+            "recall": torch.where(perfect, 1.0, tp / (tp + fn + eps)).tolist()}
