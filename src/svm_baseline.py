@@ -46,8 +46,9 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
     parser.add_argument("--results", default=str(ROOT / "results"))
     parser.add_argument("--mask_overlay", action="store_true")    # black out the HyperKvasir overlay box
+    parser.add_argument("--run", default="svm")                    # file-name part; a new name keeps older files
     args = parser.parse_args()
-    name = f"{args.dataset}_svm{suffix(args.mask_overlay)}"     # e.g. hyperkvasir_svm_masked
+    name = f"{args.dataset}_{args.run}{suffix(args.mask_overlay)}"  # e.g. hyperkvasir_svm_masked
     checkpoints, results = Path(args.checkpoints), Path(args.results)
     checkpoints.mkdir(parents=True, exist_ok=True)
     results.mkdir(parents=True, exist_ok=True)
@@ -73,4 +74,4 @@ if __name__ == "__main__":
     # Step 4: train the final SVM with the best C (with probabilities, needed for ROC-AUC) and save it
     final = make_svm(best_c, probability=True).fit(x_train, train_set.labels)
     joblib.dump({"model": final, "classes": train_set.classes}, checkpoints / f"{name}.joblib")
-    print(f"Best C = {best_c}. SVM saved as {name}. Test it with evaluate.py --model svm")
+    print(f"Best C = {best_c}. SVM saved as {name}. Test it with evaluate.py --model svm --run {args.run}")

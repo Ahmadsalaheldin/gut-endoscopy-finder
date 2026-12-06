@@ -3,7 +3,7 @@
 # the others. At the end: a status table, every item "done" or "NOT DONE" with the reason
 # (also saved as results/run_all_status.csv). Nothing is ever marked done without its output file.
 # Order: earlier runs into the table; masked HyperKvasir; Part B; Kvasir-Capsule study + its winner;
-# extra models (small CNN, ResNet50, CNN-SVM); cross-dataset tests.
+# extra models (small CNN, ResNet50, CNN-SVM); SVM baseline re-run; cross-dataset tests.
 # Run:  python src/run_all.py --checkpoints <folder> --results <folder>
 #       python src/run_all.py --quick ...   (CPU smoke test only: 1 epoch; results are NOT for the report)
 # Research project only, not a diagnostic tool.
@@ -27,6 +27,9 @@ args = parser.parse_args()
 CK, RES = Path(args.checkpoints), Path(args.results)
 FOLDERS = ["--checkpoints", str(CK), "--results", str(RES)]
 HK, KC = "hyperkvasir", "kvasir_capsule"
+# The SVM baseline re-run, scored with the SVM's own decision (earlier results used the highest probability).
+# New file names (e.g. hyperkvasir_svm_owndecision_*), so the older SVM files are never changed.
+SVM_RUN = "svm_owndecision"
 
 # Settings. EfficientNet base = the earlier runs; small CNN from scratch: higher learning rate, more epochs
 # with early stop; ResNet50 (bigger, pretrained): lower learning rate.
@@ -54,9 +57,9 @@ def run(command):
     return process.wait(), last
 
 
-def note(item, reason=""):
-    """Record one item: done (no reason) or NOT DONE (with the reason)."""
-    STATUS.append({"item": item, "status": "NOT DONE" if reason else "done", "reason": reason})
+def note(item, reason="", result=""):
+    """Record one item: done (no reason) or NOT DONE (with the reason). result: numbers to show (optional)."""
+    STATUS.append({"item": item, "status": "NOT DONE" if reason else "done", "reason": reason, "result": result})
     print(f"\n>>> {item}: {STATUS[-1]['status']} {reason}", flush=True)
     return not reason
 
@@ -142,10 +145,30 @@ item("Earlier runs (HyperKvasir EfficientNet, Kvasir-Capsule _split2) into the t
 test_winner(HK, "efficientnet")
 
 # 2. Masked HyperKvasir: SVM and EfficientNet (base settings) with the overlay painted black
-item("hyperkvasir masked svm: train and test",
-     [(checkpoint_exists("hyperkvasir_svm_masked.joblib"), ["svm_baseline.py", "--dataset", HK, "--mask_overlay"] + FOLDERS),
-      (result_exists("hyperkvasir_svm_masked_test_summary.csv"),
-       ["evaluate.py", "--dataset", HK, "--model", "svm", "--mask_overlay"] + FOLDERS)])
+def svm_scores(name):
+    """Test macro-F1 and accuracy from one SVM test summary, or 'none' if there is no such file."""
+    summary_file = RES / f"{name}_test_summary.csv"
+    if not summary_file.exists():
+        return "none"
+    s = pd.read_csv(summary_file).iloc[0]
+    return f"macro-F1 {s['macro_f1']:.4f}, accuracy {s['accuracy']:.4f}"
+
+
+def svm_rerun(dataset, mask=False):
+    """Train and test the SVM baseline under the new name, then put the old and new test scores side by side."""
+    flag = ["--mask_overlay"] if mask else []
+    old, new = file_name(dataset, "svm", "", mask), file_name(dataset, "svm", SVM_RUN, mask)
+    label = f"{dataset}{' masked' if mask else ''} svm: re-run, scored by the SVM's own decision"
+    item(label, [(checkpoint_exists(f"{new}.joblib"), ["svm_baseline.py", "--dataset", dataset, "--run", SVM_RUN] + flag + FOLDERS),
+                 (result_exists(f"{new}_test_summary.csv"),
+                  ["evaluate.py", "--dataset", dataset, "--model", "svm", "--run", SVM_RUN] + flag + FOLDERS)])
+    done = (RES / f"{new}_test_summary.csv").exists()
+    note(f"{dataset}{' masked' if mask else ''} svm: old vs new test scores",
+         "" if done else "the re-run is not done",
+         f"old {old}: {svm_scores(old)} | new {new} (own decision): {svm_scores(new)}")
+
+
+svm_rerun(HK, mask=True)
 masked_run, command = train_cnn(HK, "efficientnet", "light", LR["efficientnet"], 0.0, 0.2,
                                 EPOCHS["efficientnet"], PATIENCE["efficientnet"], mask=True)
 if item(f"hyperkvasir masked efficientnet: train ({masked_run})", [(trained(masked_run, HK, True), command)]):
@@ -181,15 +204,19 @@ for dataset in [HK, KC]:
     if item(f"{dataset} cnnsvm: train", [(trained(CNNSVM_RUN, dataset), ["cnn_svm.py", "--dataset", dataset] + FOLDERS)]):
         test_winner(dataset, "cnnsvm")
 
-# 6. Cross-dataset tests: only for each model's final, tested validation winner (and the baseline SVM)
+# 5b. SVM baseline re-run on both datasets (needed for the cross-dataset SVM test)
+for dataset in [HK, KC]:
+    svm_rerun(dataset)
+
+# 6. Cross-dataset tests: only for each model's final, tested validation winner (and the re-run SVM baseline)
 for dataset, other in [(HK, KC), (KC, HK)]:
     for model in ["efficientnet", "smallcnn", "resnet50", "cnnsvm", "svm"]:
         label = f"Cross-dataset: {dataset} {model} tested on {other}"
         if model == "svm":
-            if not (CK / f"{dataset}_svm.joblib").exists():
-                note(label, "baseline SVM not trained (notebook 03, cell 5)")
+            if not (CK / f"{file_name(dataset, 'svm', SVM_RUN)}.joblib").exists():
+                note(label, "the SVM re-run (step 5b) is not done")
                 continue
-            best = ""
+            best = SVM_RUN
         else:
             if not winner_tested(dataset, model)():
                 note(label, "this model's validation winner is not trained and tested yet")
@@ -201,9 +228,9 @@ for dataset, other in [(HK, KC), (KC, HK)]:
                                     + FOLDERS)])
 
 # 7. Status table: every item done or NOT DONE, with the reason
-status = pd.DataFrame(STATUS)
+status = pd.DataFrame(STATUS).fillna("")
 status.to_csv(RES / "run_all_status.csv", index=False)
 print("\n" + "=" * 100 + "\nSTATUS" + (" (QUICK SMOKE TEST: not for the report)" if args.quick else ""))
-with pd.option_context("display.max_colwidth", 120, "display.width", 250):
+with pd.option_context("display.max_colwidth", 130, "display.width", 400):
     print(status.to_string(index=False))
 print(f"\n{(status['status'] == 'done').sum()} done, {(status['status'] != 'done').sum()} NOT DONE")

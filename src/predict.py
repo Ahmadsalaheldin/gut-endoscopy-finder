@@ -13,8 +13,11 @@ ALL_MODELS = ["svm", "cnnsvm"] + CNN_MODELS
 
 
 def file_name(dataset, model, run, mask_overlay=False):
-    """The name all files of one trained model start with, e.g. hyperkvasir_svm or kvasir_capsule_<run>."""
-    return (f"{dataset}_svm" if model == "svm" else f"{dataset}_{run}") + suffix(mask_overlay)
+    """The name all files of one trained model start with, e.g. hyperkvasir_svm or kvasir_capsule_<run>.
+    The SVM's run is 'svm' unless another is given (svm_owndecision: the re-run scored by the SVM's own decision)."""
+    if model == "svm":
+        run = run or "svm"
+    return f"{dataset}_{run}{suffix(mask_overlay)}"
 
 
 def load_classifier(dataset, model, run, checkpoints, mask_overlay=False, device="cpu"):
