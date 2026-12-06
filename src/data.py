@@ -46,14 +46,25 @@ def load_table(dataset):
     return table[(table["dataset"] == dataset) & (table["part"] == "classification")]
 
 
-def make_transform(train):
-    """Resize and normalise every image; add light random changes (augmentation) for training only."""
+def make_transform(train, aug="light"):
+    """Resize and normalise every image. Training images also get random changes (augmentation):
+    none = no changes; light = flips, small rotation, small colour changes (the original setting);
+    strong = random crop-and-zoom, flips, bigger rotation, stronger colour changes, light blur."""
     steps = [transforms.Resize((SIZE, SIZE))]
-    if train:
+    if train and aug == "light":
         steps += [transforms.RandomHorizontalFlip(),          # mirror left-right
                   transforms.RandomVerticalFlip(),            # mirror up-down
                   transforms.RandomRotation(10),              # rotate up to 10 degrees
                   transforms.ColorJitter(0.1, 0.1, 0.1)]      # small brightness, contrast, saturation changes
+    elif train and aug == "strong":
+        steps = [transforms.RandomResizedCrop(SIZE, scale=(0.7, 1.0)),   # keep 70-100% of the image, resize to 224
+                 transforms.RandomHorizontalFlip(),
+                 transforms.RandomVerticalFlip(),
+                 transforms.RandomRotation(20),               # rotate up to 20 degrees
+                 transforms.ColorJitter(0.2, 0.2, 0.2, 0.02), # stronger colour changes; hue only a little (colour matters)
+                 transforms.RandomApply([transforms.GaussianBlur(3, sigma=(0.1, 1.0))], p=0.3)]   # light blur, 30% of images
+    elif train and aug != "none":
+        raise ValueError(f"Unknown augmentation: {aug} (use none, light or strong)")
     steps += [transforms.ToTensor(), transforms.Normalize(MEAN, STD)]
     return transforms.Compose(steps)
 
@@ -61,7 +72,7 @@ def make_transform(train):
 class EndoscopyDataset(torch.utils.data.Dataset):
     """Images of one dataset and one split. Gives (image tensor, class number) pairs."""
 
-    def __init__(self, dataset, split, classes=None, mask_overlay=False):
+    def __init__(self, dataset, split, classes=None, mask_overlay=False, aug="light"):
         if mask_overlay and dataset != "hyperkvasir":
             raise ValueError("mask_overlay is only for HyperKvasir (Kvasir-Capsule has no overlay box)")
         self.mask_overlay = mask_overlay                          # same masking for train, val and test
@@ -70,7 +81,7 @@ class EndoscopyDataset(torch.utils.data.Dataset):
         self.classes = classes or sorted(table.loc[table["split"] == "train", "class"].unique())
         self.rows = table[table["split"] == split].reset_index(drop=True)
         self.labels = [self.classes.index(c) for c in self.rows["class"]]   # class name -> number
-        self.transform = make_transform(train=(split == "train"))
+        self.transform = make_transform(train=(split == "train"), aug=aug)   # val and test: never augmented
 
     def __len__(self):
         return len(self.rows)

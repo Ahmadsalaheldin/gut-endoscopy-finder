@@ -1,8 +1,9 @@
 # Fine-tune EfficientNet-B0 (pretrained on ImageNet) for Part A.
-# Class-weighted cross-entropy, Adam. Saves a checkpoint every epoch and resumes from it
+# Class-weighted cross-entropy, AdamW. Saves a checkpoint every epoch and resumes from it
 # (Colab disconnects). The best epoch (highest val macro-F1) is kept for evaluate.py.
-# The test set is NOT used here.
-# Run:  python src/train_cnn.py --dataset hyperkvasir --lr 3e-4 --batch_size 32 --epochs 15 --dropout 0.2
+# Every option is part of the run name, so no run overwrites another. After the run, one row is
+# added to results/hyperparameter_table.csv. The test set is NOT used here.
+# Run:  python src/train_cnn.py --dataset kvasir_capsule --aug light --lr 3e-4 --weight_decay 1e-4 --dropout 0.2
 # Research project only, not a diagnostic tool.
 
 import argparse                                 # built-in: read options from the command line
@@ -13,39 +14,45 @@ from torch import nn
 from torch.utils.data import DataLoader
 from sklearn.metrics import f1_score
 from data import ROOT, EndoscopyDataset, class_weights, suffix
-from models_cls import build_efficientnet
+from models_cls import build_efficientnet, count_parameters
+from hparams import run_name, save_run
 
 # Step 1: options
 parser = argparse.ArgumentParser()
 parser.add_argument("--dataset", required=True, choices=["hyperkvasir", "kvasir_capsule"])
+parser.add_argument("--aug", default="light", choices=["none", "light", "strong"])   # training augmentation
 parser.add_argument("--lr", type=float, default=3e-4)          # learning rate: size of each update step
+parser.add_argument("--weight_decay", type=float, default=0.0) # pulls weights towards 0 each step (against overfitting)
 parser.add_argument("--batch_size", type=int, default=32)      # images per update step
-parser.add_argument("--epochs", type=int, default=15)          # passes over the training set
+parser.add_argument("--epochs", type=int, default=15)          # most passes over the training set
 parser.add_argument("--dropout", type=float, default=0.2)      # share of features switched off during training
-parser.add_argument("--run", default="efficientnet")           # name of this run (used in file names)
+parser.add_argument("--patience", type=int, default=0)         # stop after this many epochs without a better
+                                                               # val macro-F1; 0 = off (always run all epochs)
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
 parser.add_argument("--mask_overlay", action="store_true")     # black out the HyperKvasir overlay box
 args = parser.parse_args()
-name = f"{args.dataset}_{args.run}{suffix(args.mask_overlay)}"   # masked runs end in _masked
+run = run_name(args.aug, args.lr, args.weight_decay, args.dropout, args.batch_size, args.epochs, args.patience)
+name = f"{args.dataset}_{run}{suffix(args.mask_overlay)}"     # masked runs end in _masked
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 checkpoints.mkdir(parents=True, exist_ok=True)
 results.mkdir(parents=True, exist_ok=True)
 torch.manual_seed(42)                                          # same random start every time
 device = "cuda" if torch.cuda.is_available() else "cpu"
-print("Device:", device)
+print("Device:", device, "| run:", name)
 
-# Step 2: data
-train_set = EndoscopyDataset(args.dataset, "train", mask_overlay=args.mask_overlay)
+# Step 2: data (only the training images are augmented)
+train_set = EndoscopyDataset(args.dataset, "train", mask_overlay=args.mask_overlay, aug=args.aug)
 val_set = EndoscopyDataset(args.dataset, "val", train_set.classes, args.mask_overlay)
 train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
 val_loader = DataLoader(val_set, batch_size=args.batch_size, num_workers=2, pin_memory=True)
 print(f"Classes: {train_set.classes}\nTrain {len(train_set)}, val {len(val_set)} images")
 
 # Step 3: model, class-weighted loss, optimiser
+# AdamW = Adam with weight decay done the right way; with weight_decay=0 it is exactly Adam.
 model = build_efficientnet(len(train_set.classes), args.dropout).to(device)
 loss_fn = nn.CrossEntropyLoss(weight=class_weights(train_set).to(device))
-optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
 
 def run_epoch(loader, train):
@@ -68,6 +75,13 @@ def run_epoch(loader, train):
     return total_loss / len(labels), accuracy, float(f1_score(labels, preds, average="macro"))
 
 
+def best_epoch(history):
+    """Epoch number (1, 2, ...) with the highest validation macro-F1 so far; 0 if no epoch yet."""
+    if not history:
+        return 0
+    return max(history, key=lambda h: h["val_macro_f1"])["epoch"]
+
+
 # Step 4: resume from the last checkpoint if there is one
 last_path, best_path = checkpoints / f"{name}_last.pt", checkpoints / f"{name}_best.pt"
 start, history, best_f1 = 0, [], -1.0
@@ -80,6 +94,10 @@ if last_path.exists():
 
 # Step 5: train; after every epoch save the history, the best model and a checkpoint
 for epoch in range(start, args.epochs):
+    # early stop: checked before each epoch, so it also works after a resume
+    if args.patience and len(history) - best_epoch(history) >= args.patience:
+        print(f"Early stop: no better val macro-F1 for {args.patience} epochs (best epoch {best_epoch(history)})")
+        break
     train_loss, train_acc, train_f1 = run_epoch(train_loader, train=True)
     val_loss, val_acc, val_f1 = run_epoch(val_loader, train=False)
     history.append({"epoch": epoch + 1, "train_loss": train_loss, "train_acc": train_acc, "train_macro_f1": train_f1,
@@ -93,5 +111,13 @@ for epoch in range(start, args.epochs):
     torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                 "epoch": epoch, "history": history, "best_f1": best_f1}, last_path)
     pd.DataFrame(history).to_csv(results / f"{name}_history.csv", index=False)
-print(f"Done. Best val macro-F1 {best_f1:.3f}. Test it with evaluate.py --model efficientnet --run {args.run}"
+
+# Step 6: one row in the hyperparameter table (validation numbers only; test columns stay empty)
+save_run(results, {"run": run, "dataset": args.dataset, "mask": args.mask_overlay, "aug": args.aug,
+                   "lr": args.lr, "weight_decay": args.weight_decay, "dropout": args.dropout,
+                   "batch_size": args.batch_size, "max_epochs": args.epochs, "patience": args.patience,
+                   "epochs_run": len(history), "best_epoch": best_epoch(history),
+                   "best_val_macro_f1": round(best_f1, 4), "parameters": count_parameters(model)[0]})
+print(f"Done. Best val macro-F1 {best_f1:.3f} (epoch {best_epoch(history)}). Row saved in hyperparameter_table.csv.\n"
+      f"Only the validation winner is tested: evaluate.py --model efficientnet --run {run}"
       + (" --mask_overlay" if args.mask_overlay else ""))
