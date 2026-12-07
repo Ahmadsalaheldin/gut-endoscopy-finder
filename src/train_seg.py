@@ -1,6 +1,7 @@
 # Train a Part B polyp segmentation model on the HyperKvasir segmentation train split.
 # Saves a checkpoint every epoch and resumes from it (Colab disconnects).
 # The best epoch (highest mean val Dice) is kept for evaluate_seg.py. The test sets are NOT used here.
+# After the run, one row is added to results/segmentation_hyperparameter_table.csv.
 # Run:  python src/train_seg.py --model unet_resnet34 --loss bce+dice --lr 1e-4 --batch_size 16 --epochs 30
 # Research project only, not a diagnostic tool.
 
@@ -12,7 +13,9 @@ import torch
 from torch.utils.data import DataLoader
 from data import ROOT, WORKERS
 from data_seg import SegDataset
+from models_cls import count_parameters
 from models_seg import build_seg_model, make_loss, seg_metrics
+from seg_hparams import save_seg_run, seg_row, seg_run_name
 
 # Step 1: options; the run name holds the settings, so runs never overwrite each other
 parser = argparse.ArgumentParser()
@@ -24,7 +27,7 @@ parser.add_argument("--epochs", type=int, default=30)          # passes over the
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
 args = parser.parse_args()
-name = f"seg_{args.model}_{args.loss.replace('+', '_')}_lr{args.lr}_bs{args.batch_size}_ep{args.epochs}"
+name = seg_run_name(args.model, args.loss, args.lr, args.batch_size, args.epochs)
 checkpoints, results = Path(args.checkpoints), Path(args.results)
 checkpoints.mkdir(parents=True, exist_ok=True)
 results.mkdir(parents=True, exist_ok=True)
@@ -86,4 +89,7 @@ for epoch in range(start, args.epochs):
     torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                 "epoch": epoch, "history": history, "best_dice": best_dice}, last_path)
     pd.DataFrame(history).to_csv(results / f"{name}_history.csv", index=False)
+# Step 6: one row in the segmentation table (validation numbers only; test columns stay empty)
+save_seg_run(results, seg_row(results, name, args.model, args.loss, args.lr, args.batch_size, args.epochs,
+                              count_parameters(model)[0]))
 print(f"Done. Best val Dice {best_dice:.3f}. Test it with: python src/evaluate_seg.py --run {name}")

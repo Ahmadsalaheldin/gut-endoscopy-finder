@@ -2,7 +2,7 @@
 # so after a Colab disconnect the same command continues where it stopped. A failed job does not stop
 # the others. At the end: a status table, every item "done" or "NOT DONE" with the reason
 # (also saved as results/run_all_status.csv). Nothing is ever marked done without its output file.
-# Order: earlier runs into the table; masked HyperKvasir; Part B; Kvasir-Capsule study + its winner;
+# Order: earlier runs into the table; masked HyperKvasir; Part B; Kvasir-Capsule study + its winner; Part B study;
 # extra models (small CNN, ResNet50, CNN-SVM); SVM baseline re-run; cross-dataset tests.
 # Run:  python src/run_all.py --checkpoints <folder> --results <folder>
 #       python src/run_all.py --quick ...   (CPU smoke test only: 1 epoch; results are NOT for the report)
@@ -17,6 +17,7 @@ from hparams import (CNNSVM_RUN, STUDY_BASE, STUDY_BATCH, STUDY_CHANGES, STUDY_E
                      has_run, read_table, run_name, winner)
 from models_cls import CNN_MODELS
 from predict import file_name
+from seg_hparams import SEG_BASE, SEG_CHANGES, read_seg_table, seg_run_name, seg_winner
 
 SRC = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
@@ -194,6 +195,44 @@ if all(study_done):
 else:
     note("kvasir_capsule efficientnet: test the validation winner",
          f"{study_done.count(False)} study run(s) not done; the winner is chosen only when all are done")
+
+# 4b. Part B study, one change at a time per model; each model's winner (validation Dice) is tested once
+def seg_epochs(epochs):
+    return max(1, epochs // 30) if args.quick else epochs     # quick smoke test: 30 -> 1, 60 -> 2 epochs
+
+
+def seg_in_table(run_):
+    return lambda: (read_seg_table(RES)["run"] == run_).any()
+
+
+def seg_winner_tested(model):
+    def check():
+        try:
+            return pd.notna(seg_winner(read_seg_table(RES), model)["hyperkvasir_test_dice"])
+        except ValueError:
+            return False
+    return check
+
+
+for model, base in SEG_BASE.items():
+    base_run = seg_run_name(model, base["loss"], base["lr"], base["batch_size"], seg_epochs(base["epochs"]))
+    runs_ok = [item(f"Part B study {model}: earlier run into the table ({base_run})",
+                    [(seg_in_table(base_run), ["seg_hparams.py", "--add", base_run, "--results", RES])])]
+    for change in SEG_CHANGES[model]:
+        s = {**base, **change}                                 # the base setting with one option changed
+        seg_study_run = seg_run_name(model, s["loss"], s["lr"], s["batch_size"], seg_epochs(s["epochs"]))
+        runs_ok.append(item(f"Part B study {model}: train ({seg_study_run})",
+                            [(seg_in_table(seg_study_run),
+                              ["train_seg.py", "--model", model, "--loss", s["loss"], "--lr", s["lr"],
+                               "--batch_size", s["batch_size"], "--epochs", seg_epochs(s["epochs"])] + FOLDERS)]))
+    if not all(runs_ok):
+        note(f"Part B study {model}: test the validation winner",
+             f"{runs_ok.count(False)} run(s) not done; the winner is chosen only when all are done")
+        continue
+    best = seg_winner(read_seg_table(RES), model)["run"]
+    item(f"Part B study {model}: test the validation winner ({best})",
+         [(result_exists(f"{best}_test_summary.csv"), ["evaluate_seg.py", "--run", best] + FOLDERS),
+          (seg_winner_tested(model), ["summarise_seg_hparams.py", "--model", model, "--fill_test", "--results", RES])])
 
 # 5. Extra models on both datasets: small CNN, ResNet50, CNN-SVM (each tested once)
 for dataset in [HK, KC]:
