@@ -1,4 +1,4 @@
-# Part B models: a small U-Net written from scratch, and a U-Net with a pretrained ResNet34 encoder.
+# Part B models: a small U-Net written from scratch, and U-Nets with a pretrained ResNet34 or ResNet50 encoder.
 # Both output one number per pixel (a logit): above 0 means "polyp".
 # Research project only, not a diagnostic tool.
 
@@ -38,11 +38,13 @@ class SmallUNet(nn.Module):
 
 
 def build_seg_model(name, pretrained=True):
-    """'unet' = from scratch; 'unet_resnet34' = U-Net with a ResNet34 encoder pretrained on ImageNet."""
+    """'unet' = from scratch; 'unet_resnet34' / 'unet_resnet50' = U-Net with a ResNet34 / ResNet50 encoder
+    pretrained on ImageNet."""
     if name == "unet":
         return SmallUNet()
-    if name == "unet_resnet34":
-        return smp.Unet("resnet34", encoder_weights="imagenet" if pretrained else None, classes=1)
+    if name in ["unet_resnet34", "unet_resnet50"]:
+        encoder = name.removeprefix("unet_")                    # resnet34 or resnet50
+        return smp.Unet(encoder, encoder_weights="imagenet" if pretrained else None, classes=1)
     raise ValueError(f"Unknown model {name}")
 
 

@@ -13,7 +13,9 @@ from hparams import TABLE, TEST_COLUMNS, read_table, winner
 parser = argparse.ArgumentParser()
 parser.add_argument("--results", default=str(Path(__file__).resolve().parent.parent / "results"))
 parser.add_argument("--dataset", choices=["hyperkvasir", "kvasir_capsule"])   # needed for --fill_test
-parser.add_argument("--model", default="efficientnet", choices=["efficientnet", "smallcnn", "resnet50", "cnnsvm"])
+parser.add_argument("--model", default="efficientnet",
+                    choices=["efficientnet", "smallcnn", "resnet50", "convnext_linear", "dinov2_linear", "cnnsvm"])
+parser.add_argument("--study", default="")                     # "" = main runs; e.g. kc_study2
 parser.add_argument("--mask_overlay", action="store_true")     # pick the winner among masked runs
 parser.add_argument("--fill_test", action="store_true")        # copy the winner's test numbers into the table
 args = parser.parse_args()
@@ -26,8 +28,9 @@ if table.empty:
 if args.fill_test:
     if args.dataset is None:
         raise SystemExit("--fill_test needs --dataset")
-    best = winner(table, args.dataset, args.mask_overlay, args.model)
-    group = (table["dataset"] == args.dataset) & (table["mask"] == args.mask_overlay) & (table["model"] == args.model)
+    best = winner(table, args.dataset, args.mask_overlay, args.model, args.study)
+    group = ((table["dataset"] == args.dataset) & (table["mask"] == args.mask_overlay) & (table["model"] == args.model)
+             & (table["study"] == args.study))
     tested = table[group & table["test_macro_f1"].notna()]
     if (tested.index != best.name).any():                      # another run already has test numbers: refuse
         raise SystemExit(f"STOP: test numbers already filled for another run: {list(tested['run'])}")
@@ -41,7 +44,8 @@ if args.fill_test:
     print(f"Test numbers saved for the winner only: {best['run']}\n")
 
 # Step 2: print every run as a markdown table, best validation macro-F1 first
-shown = table.sort_values(["dataset", "mask", "model", "best_val_macro_f1"], ascending=[True, True, True, False])
+shown = table.sort_values(["dataset", "study", "mask", "model", "best_val_macro_f1"],
+                          ascending=[True, True, True, True, False])
 cells = shown.astype(object).where(shown.notna(), "")     # empty cells print as blank
 print("| " + " | ".join(shown.columns) + " |")
 print("|" + "---|" * len(shown.columns))
@@ -50,8 +54,8 @@ for row in cells.itertuples(index=False):
 
 # Step 3: the winner of each group, chosen on validation only
 print("\nWinners (highest best validation macro-F1; test numbers are not used to choose):")
-for (dataset, mask, model), _ in shown.groupby(["dataset", "mask", "model"]):
-    best = winner(table, dataset, mask, model)
+for (dataset, study, mask, model), _ in shown.groupby(["dataset", "study", "mask", "model"]):
+    best = winner(table, dataset, mask, model, study)
     test = "not tested yet" if pd.isna(best["test_macro_f1"]) else f"test macro-F1 {best['test_macro_f1']:.4f}"
-    print(f"- {dataset}{' (masked)' if mask else ''}, {model}: {best['run']}, "
+    print(f"- {dataset}{' (masked)' if mask else ''}{', ' + study if study else ''}, {model}: {best['run']}, "
           f"val macro-F1 {best['best_val_macro_f1']:.4f}, {test}")

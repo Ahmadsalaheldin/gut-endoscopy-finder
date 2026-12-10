@@ -3,7 +3,10 @@
 # Writes: per-image and mean Dice / IoU / precision / recall, parameter counts, loss and Dice curves,
 # and overlay figures (image, true mask, predicted mask) for the best, median and worst images.
 # Metrics are computed on the 256 x 256 masks the model works with.
-# Run:  python src/evaluate_seg.py --run seg_unet_resnet34_bce_dice_lr0.0001_bs16_ep30
+# --tta: an extra report only. Test-time averaging: the model also sees each image flipped left-right and
+# up-down, the three predictions (flipped back) are averaged, and the plain and averaged scores are written
+# side by side to *_tta_comparison.csv. No other file is written in this mode, so plain results never change.
+# Run:  python src/evaluate_seg.py --run seg_unet_resnet34_bce_dice_lr0.0001_bs16_ep30 [--tta]
 # Research project only, not a diagnostic tool.
 
 import argparse
@@ -24,15 +27,47 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--run", required=True)                    # run name printed by train_seg.py
 parser.add_argument("--checkpoints", default=str(ROOT / "checkpoints"))
 parser.add_argument("--results", default=str(ROOT / "results"))
+parser.add_argument("--tta", action="store_true")              # extra report: flip-based test-time averaging
 args = parser.parse_args()
 name, checkpoints, results = args.run, Path(args.checkpoints), Path(args.results)
 device = "cuda" if torch.cuda.is_available() else "cpu"
+TEST_SETS = [("hyperkvasir_test", "hyperkvasir", "test"),     # (name in the files, dataset, split)
+             ("kvasircapsule_seg", "kvasir_capsule", "test-only")]
 
 # Step 2: load the best model (chosen on validation Dice)
 saved = torch.load(checkpoints / f"{name}_best.pt", map_location=device)
 model = build_seg_model(saved["model_name"], pretrained=False)
 model.load_state_dict(saved["model"])
 model.to(device).eval()
+
+if args.tta:
+    # Extra report: plain scores next to flip-averaged scores, per test set. Same 0.5 threshold for both.
+    comparison = []
+    for test_name, dataset, split in TEST_SETS:
+        test_set = SegDataset(dataset, split)
+        plain = {"dice": [], "iou": [], "precision": [], "recall": []}
+        averaged = {key: [] for key in plain}
+        with torch.no_grad():
+            for images, masks in DataLoader(test_set, batch_size=16):
+                images = images.to(device)
+                logits = model(images)
+                # original, left-right flip, up-down flip; each prediction is flipped back before averaging
+                prob = (torch.sigmoid(logits) + torch.sigmoid(model(images.flip(3))).flip(3)
+                        + torch.sigmoid(model(images.flip(2))).flip(2)) / 3
+                tta_logits = torch.logit(prob.clamp(1e-6, 1 - 1e-6))   # back to a logit: > 0 means probability > 0.5
+                for scores, result in [(plain, logits), (averaged, tta_logits)]:
+                    for key, values in seg_metrics(result.cpu(), masks).items():
+                        scores[key] += values
+        row = {"model": name, "test_set": test_name, "images": len(test_set)}
+        for key in plain:
+            row[key] = round(sum(plain[key]) / len(plain[key]), 4)
+            row[f"tta_{key}"] = round(sum(averaged[key]) / len(averaged[key]), 4)
+        comparison.append(row)
+    comparison = pd.DataFrame(comparison)
+    comparison.to_csv(results / f"{name}_tta_comparison.csv", index=False)
+    print(comparison.to_string(index=False))
+    raise SystemExit(0)
+
 total, trainable = count_parameters(model)
 pd.DataFrame([{"model": name, "total_parameters": total, "trainable_parameters": trainable,
                "note": f"best epoch {saved['epoch']}"}]).to_csv(results / f"{name}_parameters.csv", index=False)
@@ -45,8 +80,7 @@ def show(image):
 
 # Step 3: each test set: per-image metrics, means, and an overlay figure
 summary = []
-for test_name, dataset, split in [("hyperkvasir_test", "hyperkvasir", "test"),
-                                  ("kvasircapsule_seg", "kvasir_capsule", "test-only")]:
+for test_name, dataset, split in TEST_SETS:
     test_set = SegDataset(dataset, split)
     rows, preds = {"dice": [], "iou": [], "precision": [], "recall": []}, []
     with torch.no_grad():

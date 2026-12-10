@@ -19,7 +19,7 @@ from seg_hparams import save_seg_run, seg_row, seg_run_name
 
 # Step 1: options; the run name holds the settings, so runs never overwrite each other
 parser = argparse.ArgumentParser()
-parser.add_argument("--model", required=True, choices=["unet", "unet_resnet34"])
+parser.add_argument("--model", required=True, choices=["unet", "unet_resnet34", "unet_resnet50"])
 parser.add_argument("--loss", default="bce+dice", choices=["bce", "dice", "bce+dice"])
 parser.add_argument("--lr", type=float, default=1e-4)          # learning rate
 parser.add_argument("--batch_size", type=int, default=16)      # images per update step

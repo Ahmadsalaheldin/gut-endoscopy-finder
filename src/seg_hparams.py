@@ -16,11 +16,14 @@ TEST_SETS = ["hyperkvasir_test", "kvasircapsule_seg"]          # the test-set na
 # Test columns stay empty except for each model's validation winner (filled once by summarise_seg_hparams.py)
 TEST_COLUMNS = [f"{test_set}_{metric}" for test_set in TEST_SETS for metric in ["dice", "iou", "precision", "recall"]]
 
-# Study: one change at a time from each model's base setting (the two earlier Part B runs).
+# Study: one change at a time from each model's base setting. The unet and unet_resnet34 bases are the two
+# earlier Part B runs; unet_resnet50 (added later) is trained with the ResNet34 base settings, then lr 3e-4.
 SEG_BASE = {"unet": {"lr": 1e-3, "loss": "bce+dice", "batch_size": 16, "epochs": 30},
-            "unet_resnet34": {"lr": 1e-4, "loss": "bce+dice", "batch_size": 16, "epochs": 30}}
+            "unet_resnet34": {"lr": 1e-4, "loss": "bce+dice", "batch_size": 16, "epochs": 30},
+            "unet_resnet50": {"lr": 1e-4, "loss": "bce+dice", "batch_size": 16, "epochs": 30}}
 SEG_CHANGES = {"unet": [{"lr": 3e-4}, {"epochs": 60}],
-               "unet_resnet34": [{"lr": 3e-4}, {"lr": 5e-5}, {"loss": "bce"}, {"loss": "dice"}]}
+               "unet_resnet34": [{"lr": 3e-4}, {"lr": 5e-5}, {"loss": "bce"}, {"loss": "dice"}],
+               "unet_resnet50": [{"lr": 3e-4}]}
 
 
 def seg_run_name(model, loss, lr, batch_size, epochs):
@@ -74,7 +77,7 @@ if __name__ == "__main__":
     from models_seg import build_seg_model                      # imported here: needs torch
     from models_cls import count_parameters
     for run in args.add:
-        parts = re.fullmatch(r"seg_(unet_resnet34|unet)_(bce_dice|bce|dice)_lr(.+)_bs(\d+)_ep(\d+)", run)
+        parts = re.fullmatch(r"seg_(unet_resnet34|unet_resnet50|unet)_(bce_dice|bce|dice)_lr(.+)_bs(\d+)_ep(\d+)", run)
         if parts is None:
             raise SystemExit(f"Not a train_seg.py run name: {run}")
         model, loss = parts[1], parts[2].replace("_", "+")

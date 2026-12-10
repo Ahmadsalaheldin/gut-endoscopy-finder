@@ -12,7 +12,7 @@ from seg_hparams import SEG_TABLE, TEST_COLUMNS, read_seg_table, seg_winner
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--results", default=str(Path(__file__).resolve().parent.parent / "results"))
-parser.add_argument("--model", choices=["unet", "unet_resnet34"])   # needed for --fill_test
+parser.add_argument("--model", choices=["unet", "unet_resnet34", "unet_resnet50"])   # needed for --fill_test
 parser.add_argument("--fill_test", action="store_true")
 args = parser.parse_args()
 results = Path(args.results)

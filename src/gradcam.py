@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
 from data import ROOT, SIZE, EndoscopyDataset, open_image, suffix
-from models_cls import build_classifier, cam_layer
+from models_cls import GRADCAM_MODELS, build_classifier, cam_layer
 
 
 
@@ -28,7 +28,8 @@ def gradcam_heatmap(model, image, target, device="cpu"):
     try:
         with torch.enable_grad():                              # gradients are needed, even inside inference code
             model.zero_grad()
-            scores = model(image[None].to(device))             # [None] adds the batch dimension
+            x = image[None].to(device).requires_grad_(True)    # [None] adds the batch dimension; gradients also
+            scores = model(x)                                  # flow when the network itself is frozen
             scores[0, target].backward()                       # gradient of this class score
     finally:
         handle.remove()                                        # never leave the hook on the model
@@ -55,6 +56,8 @@ if __name__ == "__main__":
     # Step 2: load the best model, the test set, and the saved test predictions
     saved = torch.load(checkpoints / f"{name}_best.pt", map_location=device)
     classes = saved["classes"]
+    if saved.get("arch", "efficientnet") not in GRADCAM_MODELS:
+        raise SystemExit(f"Grad-CAM is not available for {saved['arch']}: it has no convolution feature maps")
     model = build_classifier(saved.get("arch", "efficientnet"), len(classes), saved["dropout"], pretrained=False)   # old runs: EfficientNet
     model.load_state_dict(saved["model"])
     model.to(device).eval()

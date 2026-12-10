@@ -3,7 +3,8 @@
 # the others. At the end: a status table, every item "done" or "NOT DONE" with the reason
 # (also saved as results/run_all_status.csv). Nothing is ever marked done without its output file.
 # Order: earlier runs into the table; masked HyperKvasir; Part B; Kvasir-Capsule study + its winner; Part B study;
-# extra models (small CNN, ResNet50, CNN-SVM); SVM baseline re-run; cross-dataset tests.
+# extra models (small CNN, ResNet50, CNN-SVM); Kvasir-Capsule study 2 (ResNet50 changes, ConvNeXt and DINOv2
+# linear models); SVM baseline re-run; cross-dataset tests.
 # Run:  python src/run_all.py --checkpoints <folder> --results <folder>
 #       python src/run_all.py --quick ...   (CPU smoke test only: 1 epoch; results are NOT for the report)
 # Research project only, not a diagnostic tool.
@@ -13,9 +14,9 @@ import subprocess
 import sys
 from pathlib import Path
 import pandas as pd
-from hparams import (CNNSVM_RUN, STUDY_BASE, STUDY_BATCH, STUDY_CHANGES, STUDY_EPOCHS, STUDY_PATIENCE,
-                     has_run, read_table, run_name, winner)
-from models_cls import CNN_MODELS
+from hparams import (CNNSVM_RUN, STUDY_BASE, STUDY_BATCH, STUDY_CHANGES, STUDY_EPOCHS, STUDY_PATIENCE, STUDY2,
+                     STUDY2_BASE, STUDY2_CHANGES, has_run, read_table, run_name, winner)
+from models_cls import GRADCAM_MODELS
 from predict import file_name
 from seg_hparams import SEG_BASE, SEG_CHANGES, read_seg_table, seg_run_name, seg_winner
 
@@ -87,46 +88,59 @@ def checkpoint_exists(filename):
     return lambda: (CK / filename).exists()
 
 
-def trained(run_, dataset, mask=False):
-    return lambda: has_run(RES, run_, dataset, mask)
+def trained(run_, dataset, mask=False, study=""):
+    return lambda: has_run(RES, run_, dataset, mask, study)
 
 
-def winner_tested(dataset, model, mask=False):
+def winner_tested(dataset, model, mask=False, study=""):
     """True if the validation winner of this group has its test numbers in the table."""
     def check():
         try:
-            return pd.notna(winner(read_table(RES), dataset, mask, model)["test_macro_f1"])
+            return pd.notna(winner(read_table(RES), dataset, mask, model, study)["test_macro_f1"])
         except ValueError:                                     # no run of this group yet
             return False
     return check
 
 
-def train_cnn(dataset, model, aug, lr, wd, dropout, epochs, patience, mask=False):
-    """Run name and command for one train_cnn.py run."""
-    run_ = run_name(aug, lr, wd, dropout, BATCH, epochs, patience, model)
+def train_cnn(dataset, model, aug, lr, wd, dropout, epochs, patience, mask=False, study="",
+              max_frames=0, mixup=0.0, label_smoothing=0.0):
+    """Run name and command for one train_cnn.py run. Options that are off are left out of the command."""
+    run_ = run_name(aug, lr, wd, dropout, BATCH, epochs, patience, model, max_frames, mixup, label_smoothing)
     command = ["train_cnn.py", "--dataset", dataset, "--model", model, "--aug", aug, "--lr", lr,
                "--weight_decay", wd, "--dropout", dropout, "--batch_size", BATCH, "--epochs", epochs,
                "--patience", patience] + (["--mask_overlay"] if mask else []) + FOLDERS
+    for flag, value in [("--study", study), ("--max_frames_per_video", max_frames), ("--mixup", mixup),
+                        ("--label_smoothing", label_smoothing)]:
+        if value:
+            command += [flag, value]
     return run_, command
 
 
-def test_winner(dataset, model, mask=False):
-    """Test the validation winner of one (dataset, model, mask) group ONCE: evaluate.py, Grad-CAM (CNNs),
-    then its test numbers into the table."""
-    label = f"{dataset}{' masked' if mask else ''} {model}: test the validation winner"
+def test_winner(dataset, model, mask=False, study="", bias=False):
+    """Test the validation winner of one (dataset, model, mask, study) group ONCE: evaluate.py, Grad-CAM (where
+    it works), its test numbers into the table; with bias=True also the per-class bias report (learned on val)."""
+    label = f"{dataset}{' masked' if mask else ''}{' ' + study if study else ''} {model}: test the validation winner"
     try:
-        best = winner(read_table(RES), dataset, mask, model)["run"]
+        best = winner(read_table(RES), dataset, mask, model, study)["run"]
     except ValueError:
         return note(label, "no finished training run to test")
     name, flag = file_name(dataset, model, best, mask), (["--mask_overlay"] if mask else [])
-    jobs = [(result_exists(f"{name}_test_summary.csv"),
-             ["evaluate.py", "--dataset", dataset, "--model", model, "--run", best] + flag + FOLDERS)]
-    if model in CNN_MODELS:
+    evaluate = ["evaluate.py", "--dataset", dataset, "--model", model, "--run", best] + flag + FOLDERS
+    jobs = [(result_exists(f"{name}_test_summary.csv"), evaluate)]
+    if bias:
+        jobs.append((result_exists(f"{name}_bias_from_val.csv"), evaluate + ["--bias_from_val"]))
+    if model in GRADCAM_MODELS:
         jobs.append((result_exists(f"{name}_gradcam_wrong.png"),
                      ["gradcam.py", "--dataset", dataset, "--run", best] + flag + FOLDERS))
-    jobs.append((winner_tested(dataset, model, mask),
-                 ["summarise_hparams.py", "--dataset", dataset, "--model", model, "--fill_test", "--results", RES] + flag))
-    return item(f"{label} ({best})", jobs)
+    jobs.append((winner_tested(dataset, model, mask, study),
+                 ["summarise_hparams.py", "--dataset", dataset, "--model", model, "--study", study, "--fill_test",
+                  "--results", RES] + flag))
+    ok = item(f"{label} ({best})", jobs)
+    if ok and bias:                                            # show the bias report next to the plain test score
+        table = pd.read_csv(RES / f"{name}_bias_from_val.csv").set_index("setting")
+        STATUS[-1]["result"] = (f"test macro-F1 without bias {table.loc['without bias', 'test_macro_f1']:.4f} | "
+                                f"with val bias {table.loc['with val bias', 'test_macro_f1']:.4f}")
+    return ok
 
 
 def seg_trained(run_):
@@ -216,8 +230,14 @@ def seg_winner_tested(model):
 
 for model, base in SEG_BASE.items():
     base_run = seg_run_name(model, base["loss"], base["lr"], base["batch_size"], seg_epochs(base["epochs"]))
-    runs_ok = [item(f"Part B study {model}: earlier run into the table ({base_run})",
-                    [(seg_in_table(base_run), ["seg_hparams.py", "--add", base_run, "--results", RES])])]
+    if model in dict(SEG_MODELS):                              # unet, unet_resnet34: the earlier run (step 3)
+        runs_ok = [item(f"Part B study {model}: earlier run into the table ({base_run})",
+                        [(seg_in_table(base_run), ["seg_hparams.py", "--add", base_run, "--results", RES])])]
+    else:                                                      # unet_resnet50: no earlier run, train the base
+        runs_ok = [item(f"Part B study {model}: train ({base_run})",
+                        [(seg_in_table(base_run),
+                          ["train_seg.py", "--model", model, "--loss", base["loss"], "--lr", base["lr"],
+                           "--batch_size", base["batch_size"], "--epochs", seg_epochs(base["epochs"])] + FOLDERS)])]
     for change in SEG_CHANGES[model]:
         s = {**base, **change}                                 # the base setting with one option changed
         seg_study_run = seg_run_name(model, s["loss"], s["lr"], s["batch_size"], seg_epochs(s["epochs"]))
@@ -230,9 +250,13 @@ for model, base in SEG_BASE.items():
              f"{runs_ok.count(False)} run(s) not done; the winner is chosen only when all are done")
         continue
     best = seg_winner(read_seg_table(RES), model)["run"]
-    item(f"Part B study {model}: test the validation winner ({best})",
-         [(result_exists(f"{best}_test_summary.csv"), ["evaluate_seg.py", "--run", best] + FOLDERS),
-          (seg_winner_tested(model), ["summarise_seg_hparams.py", "--model", model, "--fill_test", "--results", RES])])
+    if item(f"Part B study {model}: test the validation winner, plain and with flip averaging ({best})",
+            [(result_exists(f"{best}_test_summary.csv"), ["evaluate_seg.py", "--run", best] + FOLDERS),
+             (result_exists(f"{best}_tta_comparison.csv"), ["evaluate_seg.py", "--run", best, "--tta"] + FOLDERS),
+             (seg_winner_tested(model), ["summarise_seg_hparams.py", "--model", model, "--fill_test", "--results", RES])]):
+        tta = pd.read_csv(RES / f"{best}_tta_comparison.csv")  # plain and flip-averaged Dice side by side
+        STATUS[-1]["result"] = " | ".join(f"{r.test_set} Dice plain {r.dice:.4f}, flip-averaged {r.tta_dice:.4f}"
+                                          for r in tta.itertuples())
 
 # 5. Extra models on both datasets: small CNN, ResNet50, CNN-SVM (each tested once)
 for dataset in [HK, KC]:
@@ -243,7 +267,27 @@ for dataset in [HK, KC]:
     if item(f"{dataset} cnnsvm: train", [(trained(CNNSVM_RUN, dataset), ["cnn_svm.py", "--dataset", dataset] + FOLDERS)]):
         test_winner(dataset, "cnnsvm")
 
-# 5b. SVM baseline re-run on both datasets (needed for the cross-dataset SVM test)
+# 5b. Kvasir-Capsule study 2: one change at a time on ResNet50 (base = the step 5 run, which gets a second row
+# with study = kc_study2 from its finished files), then the two frozen-backbone linear models.
+# Each model's winner (validation macro-F1, within study 2) is tested once, with the per-class bias report.
+study2_ok = {}
+for change in [{}] + STUDY2_CHANGES:
+    s = {**STUDY2_BASE, **change}                              # the base setting with one option changed
+    epochs = 1 if args.quick else s["epochs"]
+    study2_run, command = train_cnn(KC, s["model"], s["aug"], s["lr"], s["wd"], s["dropout"], epochs, s["patience"],
+                                    study=STUDY2, max_frames=s["max_frames"], mixup=s["mixup"],
+                                    label_smoothing=s["label_smoothing"])
+    label = "base, from step 5" if not change else "train"
+    ok = item(f"kvasir_capsule study 2: {label} ({study2_run})", [(trained(study2_run, KC, study=STUDY2), command)])
+    study2_ok.setdefault(s["model"], []).append(ok)
+for model, oks in study2_ok.items():
+    if all(oks):
+        test_winner(KC, model, study=STUDY2, bias=True)
+    else:
+        note(f"kvasir_capsule study 2 {model}: test the validation winner",
+             f"{oks.count(False)} run(s) not done; the winner is chosen only when all are done")
+
+# 5c. SVM baseline re-run on both datasets (needed for the cross-dataset SVM test)
 for dataset in [HK, KC]:
     svm_rerun(dataset)
 
@@ -253,7 +297,7 @@ for dataset, other in [(HK, KC), (KC, HK)]:
         label = f"Cross-dataset: {dataset} {model} tested on {other}"
         if model == "svm":
             if not (CK / f"{file_name(dataset, 'svm', SVM_RUN)}.joblib").exists():
-                note(label, "the SVM re-run (step 5b) is not done")
+                note(label, "the SVM re-run (step 5c) is not done")
                 continue
             best = SVM_RUN
         else:

@@ -52,7 +52,8 @@ def load_table(dataset):
 def make_transform(train, aug="light"):
     """Resize and normalise every image. Training images also get random changes (augmentation):
     none = no changes; light = flips, small rotation, small colour changes (the original setting);
-    strong = random crop-and-zoom, flips, bigger rotation, stronger colour changes, light blur."""
+    strong = random crop-and-zoom, flips, bigger rotation, stronger colour changes, light blur;
+    colour = flips plus brightness, contrast, saturation and hue changes only (no rotation, no crop)."""
     steps = [transforms.Resize((SIZE, SIZE))]
     if train and aug == "light":
         steps += [transforms.RandomHorizontalFlip(),          # mirror left-right
@@ -66,8 +67,12 @@ def make_transform(train, aug="light"):
                  transforms.RandomRotation(20),               # rotate up to 20 degrees
                  transforms.ColorJitter(0.2, 0.2, 0.2, 0.02), # stronger colour changes; hue only a little (colour matters)
                  transforms.RandomApply([transforms.GaussianBlur(3, sigma=(0.1, 1.0))], p=0.3)]   # light blur, 30% of images
+    elif train and aug == "colour":
+        steps += [transforms.RandomHorizontalFlip(),
+                  transforms.RandomVerticalFlip(),
+                  transforms.ColorJitter(0.2, 0.2, 0.2, 0.05)]   # brightness, contrast, saturation, small hue shift
     elif train and aug != "none":
-        raise ValueError(f"Unknown augmentation: {aug} (use none, light or strong)")
+        raise ValueError(f"Unknown augmentation: {aug} (use none, light, strong or colour)")
     steps += [transforms.ToTensor(), transforms.Normalize(MEAN, STD)]
     return transforms.Compose(steps)
 
@@ -103,3 +108,32 @@ def class_weights(train_set):
     """Weight per class = total / (number of classes x class count): rare classes count more in the loss."""
     counts = np.bincount(train_set.labels, minlength=len(train_set.classes))
     return torch.tensor(counts.sum() / (len(counts) * counts), dtype=torch.float32)
+
+
+def video_of(path):
+    """Kvasir-Capsule video ID: the file-name part before the first '_' (e.g. 131368cc17e44240_28955.jpg)."""
+    return Path(path).name.split("_")[0]
+
+
+class FramesPerVideoSampler(torch.utils.data.Sampler):
+    """Each epoch, picks at most max_per_video random frames from every training video, then shuffles them.
+    Long videos (many near-identical frames) then count less; every epoch sees a new random choice."""
+
+    def __init__(self, dataset, max_per_video, seed=42):
+        videos = dataset.rows["path"].map(video_of)
+        self.groups = [list(index) for index in videos.groupby(videos).groups.values()]   # positions per video
+        self.max_per_video, self.seed, self.epoch = max_per_video, seed, 0
+
+    def set_epoch(self, epoch):
+        self.epoch = epoch                                     # a different (but repeatable) choice per epoch
+
+    def __len__(self):
+        return sum(min(len(group), self.max_per_video) for group in self.groups)
+
+    def __iter__(self):
+        generator = torch.Generator().manual_seed(self.seed + self.epoch)
+        chosen = []
+        for group in self.groups:
+            order = torch.randperm(len(group), generator=generator)[:self.max_per_video]
+            chosen += [group[i] for i in order]
+        return iter([chosen[i] for i in torch.randperm(len(chosen), generator=generator)])
