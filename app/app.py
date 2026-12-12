@@ -1,5 +1,7 @@
 # Gut Endoscopy Finder: Gradio website (Part C). Upload one endoscopy image, see the top-3 classes,
-# a Grad-CAM heatmap and a plain-language sentence. CPU only. The model is loaded once at start.
+# a Grad-CAM heatmap and a plain-language sentence. CPU only. The models are loaded once at start.
+# Version 2: ensemble of two models with calibrated confidence, an unusual-image warning, a polyp outline,
+# and a gallery of test-split examples. Missing optional files fall back (see inference.py).
 # Run locally:  python app/app.py            (public temporary link: python app/app.py --share)
 # Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.
 
@@ -24,6 +26,10 @@ log = logging.getLogger("gut-endoscopy-finder")
 DISCLAIMER = "Research and teaching demo only. Not a medical device. Not for diagnosis or treatment."
 EXAMPLES_DIR = HERE / "examples"
 RESULTS_DIR = ROOT / "results"
+EXAMPLES_CREDIT = ("Example images from the HyperKvasir <strong>test split</strong> (never used for training or tuning). "
+                   "Borgli H. et al., HyperKvasir, <em>Scientific Data</em> 7, 283 (2020). CC BY 4.0.")
+UNUSUAL_TEXT = ("This image may not look like the HyperKvasir images the model learned from (for example, another "
+                "camera, capsule endoscopy, or not an endoscopy image). The result may be meaningless.")
 PLACEHOLDER = ('<div class="gef-card gef-placeholder">Upload an endoscopy image and press '
                '<span class="gef-key">Submit</span>. The result appears here.</div>')
 TOP3_EMPTY = '<div class="gef-card gef-top3"><p class="gef-top3-title">Top-3 classes</p><p class="gef-small">No result yet.</p></div>'
@@ -58,15 +64,20 @@ def message(text: str, kind: str = "info") -> str:
             f'<p class="gef-message-title">{titles[kind]}</p><p>{html.escape(text)}</p></div>')
 
 
-def result_card(top_class: str, top_probability: float, low_confidence: bool) -> str:
-    """The plain-language sentence, a coloured confidence bar, and the low-confidence warning if needed."""
+def result_card(top_class: str, top_probability: float, low_confidence: bool, unusual: bool = False,
+                polyp_note: str = "") -> str:
+    """The plain-language sentence, a coloured confidence bar, and the warnings and outline note if needed."""
     percent = html.escape(format_percent(top_probability))   # "<0.1%" must be escaped in HTML
     level = "low" if low_confidence else "high"
     warning = ""
+    if unusual:
+        warning += f'<div class="gef-warning" role="alert"><strong>Unusual image.</strong> {html.escape(UNUSUAL_TEXT)}</div>'
     if low_confidence:
-        warning = ('<div class="gef-warning" role="alert"><strong>Low confidence, the model is unsure.</strong> '
-                   f'The top probability is below {round(100 * LOW_CONFIDENCE)}%. Treat this result with extra '
-                   'caution.</div>')
+        warning += ('<div class="gef-warning" role="alert"><strong>Low confidence, the model is unsure.</strong> '
+                    f'The top probability is below {round(100 * LOW_CONFIDENCE)}%. Treat this result with extra '
+                    'caution.</div>')
+    if polyp_note:
+        warning += f'<p class="gef-small">{html.escape(polyp_note)}</p>'
     return (f'<div class="gef-card gef-result">'
             f'<p class="gef-sentence">The model thinks this looks most like: '
             f'<strong>{html.escape(nice_name(top_class))}</strong> ({percent})</p>'
@@ -97,8 +108,10 @@ def classify(path: str | None):
         image = open_upload(path)               # unreadable or missing file -> InputProblem
         check_endoscopy_like(image)             # too small, one colour, grey-scale -> InputProblem
         result = predict(LOADED, image)
-        return (result.display_image, result.overlay, top3_card(result.probabilities),
-                result_card(result.top_class, result.top_probability, result.low_confidence))
+        shown = result.outlined if result.outlined is not None else result.display_image   # with polyp outline
+        return (shown, result.overlay, top3_card(result.probabilities),
+                result_card(result.top_class, result.top_probability, result.low_confidence, result.unusual,
+                            result.polyp_note))
     except InputProblem as problem:             # a problem with the image: explain it
         return (*empty, message(str(problem), "warning"))
     except Exception:                           # anything else: log it, show a friendly message
@@ -129,6 +142,26 @@ def metrics_markdown() -> str:
         return "_The test-set metrics file could not be read._"
 
 
+def setup_markdown() -> str:
+    """How the loaded models are combined, in words (also says what is missing)."""
+    if LOADED is None:
+        return ""
+    lines = ["- Each model sees the image twice, as it is and mirrored left-right; the two answers are averaged."]
+    if LOADED.resnet is not None:
+        weights = LOADED.weights
+        lines.append(f"- Ensemble: {weights['efficientnet']:g} x EfficientNet-B0 + {weights['resnet50']:g} x ResNet50.")
+    temperatures = {k: v for k, v in LOADED.temperatures.items() if k in LOADED.weights}
+    if any(t != 1.0 for t in temperatures.values()):
+        lines.append("- Confidence calibrated on validation images (temperature " +
+                     ", ".join(f"{k} {v:g}" for k, v in temperatures.items()) + ").")
+    if LOADED.ood_threshold is not None:
+        lines.append(f"- Unusual-image warning when the top probability is below {LOADED.ood_threshold:.1%}.")
+    if LOADED.unet is not None:
+        lines.append("- When the top class is polyps, a U-Net (ResNet34 encoder) draws the polyp outline.")
+    lines += [f"- _{note}_" for note in LOADED.notes]
+    return "\n".join(lines)
+
+
 def about_model_markdown() -> str:
     """Classes, parameter count (computed from the loaded model), data, training setup, metrics."""
     if LOADED is None:
@@ -138,11 +171,12 @@ def about_model_markdown() -> str:
         run = LOADED.info.get("run", "not recorded")
         epoch = LOADED.info.get("best_epoch", "not recorded")
         model_part = (f"**Classes ({len(LOADED.classes)}):**\n{classes}\n\n"
-                      f"**Parameters:** {LOADED.total_parameters:,} (counted from the loaded model)\n\n"
-                      f"**Training run:** `{run}`, best epoch {epoch}")
+                      f"**Parameters:** {LOADED.total_parameters:,} (EfficientNet-B0, counted from the loaded model)\n\n"
+                      f"**Training run:** `{run}`, best epoch {epoch}\n\n**How the answer is made:**\n{setup_markdown()}")
+    name = ("EfficientNet-B0 and ResNet50" if LOADED is not None and LOADED.resnet is not None else "EfficientNet-B0")
     return f"""
 ### Model
-EfficientNet-B0, pretrained on ImageNet and fine-tuned on HyperKvasir images.
+{name}, pretrained on ImageNet and fine-tuned on HyperKvasir images. The heatmap comes from the EfficientNet-B0.
 
 {model_part}
 
@@ -166,7 +200,7 @@ Grad-CAM shows which regions raised the score of the predicted class. It explain
 """
 
 
-LIMITS = """
+LIMITS_TEXT = """
 ### Known limits
 - **Small datasets.** Some classes have only a few hundred training images.
 - **Two public datasets only.** The model learned from HyperKvasir images (one hospital in Norway); it was
@@ -179,9 +213,59 @@ LIMITS = """
   is a warning sign.
 - **Only the classes it knows.** Any image is forced into one of its classes, even if it shows something else.
 - **Simple input checks.** The size, colour and contrast checks catch obvious non-endoscopy pictures, not all.
-
-**Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.**
 """
+LIMITS_END = "\n**Research and teaching demo only. Not a medical device. Not for diagnosis or treatment.**\n"
+
+
+def measured_markdown() -> str:
+    """Measured numbers of the website setup (notebook 06), or "" until they exist (then the text stays as before)."""
+    test_file = RESULTS_DIR / "website_ensemble_test.csv"
+    if LOADED is None or LOADED.ood_threshold is None or not test_file.exists():
+        return ""
+    try:
+        table = pd.read_csv(test_file)
+        calibrated = table[table["setting"] == "calibrated ensemble"]
+        plain = table[(table["setting"] == "ensemble without temperatures") & (table["band"] == "all")].iloc[0]
+        total = calibrated[calibrated["band"] == "all"].iloc[0]
+        bands = "".join(f"| {r.band} | {int(r.images)} | " + ("-" if pd.isna(r.accuracy) else f"{r.accuracy:.1%}") + " |\n"
+                        for r in calibrated[calibrated["band"] != "all"].itertuples())
+        ood = LOADED.calibration["ood"]
+        return f"""
+### Measured on the HyperKvasir test set ({int(total.images)} images, used once)
+- Accuracy {total.accuracy:.1%}, macro-F1 {total.macro_f1:.3f}.
+- Calibration error (ECE, 0 = confidence matches accuracy): {plain.ece:.3f} without temperature scaling,
+  {total.ece:.3f} with it.
+- How often the model is right, by its confidence:
+
+| Confidence | Test images | Right |
+|---|---|---|
+{bands}
+- The unusual-image warning (fitted on validation images) flagged {ood['flagged_kvasir_capsule_val']:.0%} of
+  Kvasir-Capsule images and {ood['flagged_noise']:.0%} of random-noise images, but also
+  {ood['flagged_hyperkvasir_val']:.0%} of normal HyperKvasir validation images and {total.flagged_unusual:.0%} of the
+  test images. It is a rough check: it misses some unusual images and warns on some normal ones.
+"""
+    except Exception:
+        log.exception("Could not read the measured website numbers")
+        return ""
+
+
+def limits_markdown() -> str:
+    return LIMITS_TEXT + measured_markdown() + LIMITS_END
+
+
+def example_images() -> list[str]:
+    """The gallery: only the images listed in examples/examples.csv (written by src/select_examples.py from
+    the test split). No list, or no images: no gallery."""
+    manifest = EXAMPLES_DIR / "examples.csv"
+    if not manifest.exists():
+        return []
+    try:
+        files = pd.read_csv(manifest)["file"]
+    except Exception:
+        log.exception("Could not read %s", manifest)
+        return []
+    return [str(EXAMPLES_DIR / f) for f in files if (EXAMPLES_DIR / f).exists()]
 
 ABOUT_PROJECT = """
 ### About the project
@@ -226,21 +310,23 @@ def build_demo() -> tuple[gr.Blocks, dict]:
                         with gr.Row():
                             clear_button = gr.Button("Clear", variant="secondary")
                             submit_button = gr.Button("Submit", variant="primary")
-                        examples = sorted(p for p in EXAMPLES_DIR.glob("*")
-                                          if p.suffix.lower() in {".jpg", ".jpeg", ".png"})[:6]
-                        if examples:            # hidden when app/examples/ has no images
-                            gr.Examples([[str(p)] for p in examples], inputs=[upload], label="Example images")
+                        examples = example_images()
+                        if examples:            # hidden when there are no test-split examples
+                            gr.Examples([[p] for p in examples], inputs=[upload], label="Example images",
+                                        examples_per_page=12)
+                            gr.HTML(f'<p class="gef-caption">{EXAMPLES_CREDIT}</p>')
                     with gr.Column(scale=2, elem_classes="gef-panel"):
                         summary = gr.HTML(PLACEHOLDER)
                         labels = gr.HTML(TOP3_EMPTY)    # top-3 classes with one-decimal percentages
                         with gr.Row():
                             shown = gr.Image(label="Your image", interactive=False, height=300)
                             overlay = gr.Image(label="Grad-CAM heatmap", interactive=False, height=300)
-                        gr.HTML('<p class="gef-caption">Bright areas influenced the prediction most.</p>')
+                        gr.HTML('<p class="gef-caption">Bright areas influenced the prediction most. '
+                                'For polyps, a green line may show the outline found by the segmentation model.</p>')
             with gr.Tab("About the model"):
                 gr.Markdown(about_model_markdown(), elem_classes="gef-text")
             with gr.Tab("Known limits"):
-                gr.Markdown(LIMITS, elem_classes="gef-text")
+                gr.Markdown(limits_markdown(), elem_classes="gef-text")
             with gr.Tab("About the project"):
                 gr.Markdown(ABOUT_PROJECT, elem_classes="gef-text")
         gr.HTML(f'<div class="gef-footer" role="contentinfo">{DISCLAIMER}</div>')   # our own footer

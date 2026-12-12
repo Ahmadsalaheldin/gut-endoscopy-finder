@@ -61,7 +61,8 @@ Overlapping classes between the two datasets: Polyp and Pylorus. Others have dif
 
 **Part C, website.** A Gradio app, hosted free on Hugging Face Spaces for a public link. The user uploads an endoscopy image and sees: top-3 class probabilities, a Grad-CAM heatmap, and a polyp mask overlay, plus the disclaimer and a short "how it works" and "known limits" section. Show the cross-dataset results honestly on a results page. Keep the dataset itself out of the repo; only the trained weights go in.
 - Part C code: `app/app.py` (Gradio page), `app/inference.py` (model, checks, Grad-CAM; reuses `src/data.py`, `src/models_cls.py`, `src/gradcam.py`), `app/style.css`, `app/tests_smoke.py`. Weights: `src/export_for_app.py` turns a `*_best.pt` checkpoint into `models/hyperkvasir_efficientnet_b0.pt` + `models/classes.json` (committed; Git LFS on Hugging Face).
-- The website refuses unreadable, tiny, one-colour and grey-scale images, warns below 60% top probability, and never shows a stack trace. Author in "About the project" is still the placeholder "Your name".
+- The website refuses unreadable, tiny, one-colour and grey-scale images, warns below 60% top probability, and never shows a stack trace.
+- Website v2 (notebook 06): ensemble EfficientNet-B0 + ResNet50 with flip averaging, temperatures, ensemble weight and unusual-image threshold fitted on validation only (`models/website_calibration.json`), tested once on HyperKvasir test (`results/website_ensemble_test.csv`); U-Net ResNet34 polyp outline (threshold 0.5) when the top class is polyps; gallery from the test split only (`app/examples/examples.csv`). Each optional file falls back if missing. Author in "About the project" is still the placeholder "Your name".
 
 ## Where things run
 The laptop (MSI, Intel Core i7, 32 GB RAM) has no NVIDIA GPU. Write code, run the website, and write the report in VS Code. Train models in Google Colab (T4 GPU). Code lives in this folder; Colab runs it; weights, figures, and tables are saved to Google Drive after every run and copied back here. Save checkpoints often, because free Colab sessions disconnect.
@@ -93,6 +94,7 @@ src/         download_*.py, count_classes.py, clean_data.py, make_splits.py,
              data.py, models_cls.py, svm_baseline.py, train_cnn.py, cnn_svm.py, predict.py, hparams.py,
              summarise_hparams.py, backfill_hparams.py, cross_dataset.py, run_all.py,
              seg_hparams.py, summarise_seg_hparams.py, saving.py,
+             calibrate_website.py, select_examples.py, export_for_app.py,
              evaluate.py, gradcam.py, show_overlay_mask.py,
              data_seg.py, models_seg.py, train_seg.py, evaluate_seg.py
 notebooks/   Colab notebooks
