@@ -17,6 +17,7 @@ from sklearn.metrics import accuracy_score, f1_score
 from data import ROOT, WORKERS, EndoscopyDataset, suffix
 from hparams import CNNSVM_RUN, save_run
 from models_cls import build_efficientnet, count_parameters
+from saving import check_saved
 from svm_baseline import make_svm
 
 
@@ -76,6 +77,7 @@ if __name__ == "__main__":
     # Step 4: final SVM with the best C (with probabilities, for ROC-AUC); save it and its table row
     final = make_svm(best["C"], probability=True).fit(x_train, train_set.labels)
     joblib.dump({"model": final, "classes": train_set.classes}, checkpoints / f"{name}.joblib")
+    check_saved(checkpoints / f"{name}.joblib")                # stops if Drive is full or the file was not saved
     save_run(results, {"run": CNNSVM_RUN, "model": "cnnsvm", "dataset": args.dataset, "mask": args.mask_overlay,
                        "aug": "none", "best_val_macro_f1": round(best["val_macro_f1"], 4),
                        "parameters": count_parameters(extractor)[0] + svm_parameters(final),

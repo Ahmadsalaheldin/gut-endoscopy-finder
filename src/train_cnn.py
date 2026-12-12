@@ -2,7 +2,8 @@
 # or a linear layer on a frozen ConvNeXt-Tiny / DINOv2-small (only the new layer learns).
 # Extra options (off by default): at most N frames per video per epoch, mixup, label smoothing.
 # Class-weighted cross-entropy, AdamW. Saves a checkpoint every epoch and resumes from it
-# (Colab disconnects). The best epoch (highest val macro-F1) is kept for evaluate.py.
+# (Colab disconnects). The best epoch (highest val macro-F1) is kept for evaluate.py (*_best.pt). Every save is
+# checked (a full Drive stops the run). When the run is finished, the resume file (*_last.pt) is deleted.
 # Every option is part of the run name, so no run overwrites another. After the run, one row is
 # added to results/hyperparameter_table.csv. The test set is NOT used here.
 # Run:  python src/train_cnn.py --dataset kvasir_capsule --aug light --lr 3e-4 --weight_decay 1e-4 --dropout 0.2
@@ -19,6 +20,7 @@ import numpy as np
 from data import ROOT, WORKERS, EndoscopyDataset, FramesPerVideoSampler, class_weights, suffix
 from models_cls import CNN_MODELS, build_classifier, count_parameters
 from hparams import run_name, save_run
+from saving import check_saved, save_checked, saved_ok
 
 # Step 1: options
 parser = argparse.ArgumentParser()
@@ -112,15 +114,28 @@ def best_epoch(history):
     return max(history, key=lambda h: h["val_macro_f1"])["epoch"]
 
 
-# Step 4: resume from the last checkpoint if there is one
+def finished(history):
+    """True if a run with this history needs no more epochs (all epochs done, or early stop reached)."""
+    return len(history) >= args.epochs or bool(args.patience and len(history) - best_epoch(history) >= args.patience)
+
+
+# Step 4: resume, or see that the run is already finished, or start from epoch 1.
+# A run counts only if its best model (*_best.pt) is on disk; without it, training starts again from epoch 1.
 last_path, best_path = checkpoints / f"{name}_last.pt", checkpoints / f"{name}_best.pt"
+history_path = results / f"{name}_history.csv"
 start, history, best_f1 = 0, [], -1.0
-if last_path.exists():
+if last_path.exists() and saved_ok(best_path):                 # unfinished run: continue after its last epoch
     state = torch.load(last_path, map_location=device)
     model.load_state_dict(state["model"])
     optimizer.load_state_dict(state["optimizer"])
     start, history, best_f1 = state["epoch"] + 1, state["history"], state["best_f1"]
     print(f"Resuming after epoch {start}")
+elif saved_ok(best_path) and history_path.exists() and finished(pd.read_csv(history_path).to_dict("records")):
+    history = pd.read_csv(history_path).to_dict("records")     # finished earlier (its resume file was deleted)
+    start, best_f1 = args.epochs, max(h["val_macro_f1"] for h in history)
+    print("Already finished: nothing to train")
+elif history_path.exists():
+    print("Starting again from epoch 1: the best model file (*_best.pt) or the resume file is missing")
 
 # Step 5: train; after every epoch save the history, the best model and a checkpoint
 for epoch in range(start, args.epochs):
@@ -138,13 +153,15 @@ for epoch in range(start, args.epochs):
           f"val loss {val_loss:.3f} acc {val_acc:.3f} macro-F1 {val_f1:.3f}")
     if val_f1 > best_f1:                                       # best so far on validation: keep it
         best_f1 = val_f1
-        torch.save({"model": model.state_dict(), "arch": args.model, "classes": train_set.classes,
-                    "dropout": args.dropout, "epoch": epoch + 1}, best_path)
-    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
-                "epoch": epoch, "history": history, "best_f1": best_f1}, last_path)
-    pd.DataFrame(history).to_csv(results / f"{name}_history.csv", index=False)
+        save_checked({"model": model.state_dict(), "arch": args.model, "classes": train_set.classes,
+                      "dropout": args.dropout, "epoch": epoch + 1}, best_path)
+    save_checked({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                  "epoch": epoch, "history": history, "best_f1": best_f1}, last_path)
+    pd.DataFrame(history).to_csv(history_path, index=False)
+    check_saved(history_path)
 
 # Step 6: one row in the hyperparameter table (validation numbers only; test columns stay empty)
+check_saved(best_path)                                         # a finished run must have its best model
 total_parameters, trained_parameters = count_parameters(model)
 save_run(results, {"run": run, "model": args.model, "study": args.study, "dataset": args.dataset, "mask": args.mask_overlay, "aug": args.aug,
                    "lr": args.lr, "weight_decay": args.weight_decay, "dropout": args.dropout,
@@ -154,6 +171,7 @@ save_run(results, {"run": run, "model": args.model, "study": args.study, "datase
                    "epochs_run": len(history), "best_epoch": best_epoch(history),
                    "best_val_macro_f1": round(best_f1, 4), "parameters": total_parameters,
                    "trained_parameters": trained_parameters})
+last_path.unlink(missing_ok=True)                             # finished: the resume file is not needed any more
 print(f"Done. Best val macro-F1 {best_f1:.3f} (epoch {best_epoch(history)}). Row saved in hyperparameter_table.csv.\n"
       f"Only the validation winner is tested: evaluate.py --model {args.model} --run {run}"
       + (" --mask_overlay" if args.mask_overlay else ""))

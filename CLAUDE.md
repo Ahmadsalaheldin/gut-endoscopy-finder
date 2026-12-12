@@ -92,7 +92,7 @@ data/        (not committed)
 src/         download_*.py, count_classes.py, clean_data.py, make_splits.py,
              data.py, models_cls.py, svm_baseline.py, train_cnn.py, cnn_svm.py, predict.py, hparams.py,
              summarise_hparams.py, backfill_hparams.py, cross_dataset.py, run_all.py,
-             seg_hparams.py, summarise_seg_hparams.py,
+             seg_hparams.py, summarise_seg_hparams.py, saving.py,
              evaluate.py, gradcam.py, show_overlay_mask.py,
              data_seg.py, models_seg.py, train_seg.py, evaluate_seg.py
 notebooks/   Colab notebooks

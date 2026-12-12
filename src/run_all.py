@@ -2,6 +2,10 @@
 # so after a Colab disconnect the same command continues where it stopped. A failed job does not stop
 # the others. At the end: a status table, every item "done" or "NOT DONE" with the reason
 # (also saved as results/run_all_status.csv). Nothing is ever marked done without its output file.
+# A training run counts as done only with its model file (*_best.pt or *.joblib, not empty). Exception: a run
+# that will never be tested (not its group's validation winner, or already tested) keeps its row without it.
+# A winner that is not tested yet and has no model file is trained again from epoch 1 (same row, no duplicate).
+# Stops at the start if Drive has less than 2 GB free.
 # Order: earlier runs into the table; masked HyperKvasir; Part B; Kvasir-Capsule study + its winner; Part B study;
 # extra models (small CNN, ResNet50, CNN-SVM); Kvasir-Capsule study 2 (ResNet50 changes, ConvNeXt and DINOv2
 # linear models); SVM baseline re-run; cross-dataset tests.
@@ -18,6 +22,7 @@ from hparams import (CNNSVM_RUN, STUDY_BASE, STUDY_BATCH, STUDY_CHANGES, STUDY_E
                      STUDY2_BASE, STUDY2_CHANGES, has_run, read_table, run_name, winner)
 from models_cls import GRADCAM_MODELS
 from predict import file_name
+from saving import free_gb, saved_ok
 from seg_hparams import SEG_BASE, SEG_CHANGES, read_seg_table, seg_run_name, seg_winner
 
 SRC = Path(__file__).resolve().parent
@@ -25,8 +30,16 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--checkpoints", required=True)
 parser.add_argument("--results", required=True)
 parser.add_argument("--quick", action="store_true")            # smoke test: every training run lasts 1 epoch
+parser.add_argument("--min_free_gb", type=float, default=2.0)  # stop at the start if Drive has less free space
 args = parser.parse_args()
 CK, RES = Path(args.checkpoints), Path(args.results)
+CK.mkdir(parents=True, exist_ok=True)
+RES.mkdir(parents=True, exist_ok=True)
+free = free_gb(CK)                                             # Drive can fill up during a long run: check first
+print(f"Free space on Drive: {free:.1f} GB", flush=True)
+if free < args.min_free_gb:
+    raise SystemExit(f"STOPPED: only {free:.1f} GB free on Drive, at least {args.min_free_gb:g} GB needed. "
+                     "Delete old files (and empty the Drive bin), then run again.")
 FOLDERS = ["--checkpoints", str(CK), "--results", str(RES)]
 HK, KC = "hyperkvasir", "kvasir_capsule"
 # The SVM baseline re-run, scored with the SVM's own decision (earlier results used the highest probability).
@@ -85,11 +98,37 @@ def result_exists(filename):
 
 
 def checkpoint_exists(filename):
-    return lambda: (CK / filename).exists()
+    return lambda: saved_ok(CK / filename)                    # there and not empty
 
 
-def trained(run_, dataset, mask=False, study=""):
-    return lambda: has_run(RES, run_, dataset, mask, study)
+def model_file(dataset, model, run_, mask=False):
+    """The file evaluate.py loads: <name>.joblib for the SVMs, <name>_best.pt for the networks."""
+    name = file_name(dataset, model, run_, mask)
+    return CK / (f"{name}.joblib" if model in ["svm", "cnnsvm"] else f"{name}_best.pt")
+
+
+def tested(dataset, model, run_, mask=False):
+    return (RES / f"{file_name(dataset, model, run_, mask)}_test_summary.csv").exists()
+
+
+def trained(run_, dataset, model, mask=False, study=""):
+    """Done if the run has its table row and its model file. Only validation winners are tested, so a run
+    that is not the winner of its group (or is already tested) is done without the file. A winner without
+    it is not done: the training job then starts it again from epoch 1 (train_cnn.py does that by itself
+    when *_best.pt is missing) and replaces its table row."""
+    def check():
+        if not has_run(RES, run_, dataset, mask, study):
+            return False
+        if saved_ok(model_file(dataset, model, run_, mask)) or tested(dataset, model, run_, mask):
+            return True
+        return winner(read_table(RES), dataset, mask, model, study)["run"] != run_
+    return check
+
+
+def model_missing(label, path):
+    """NOT DONE note for a test that cannot run because the model file is gone."""
+    return note(label, f"the model file {path.name} is missing or empty (Drive full?). Free space on Drive and "
+                       "run notebook 05 again: a validation winner without its file is trained again first")
 
 
 def winner_tested(dataset, model, mask=False, study=""):
@@ -125,6 +164,7 @@ def test_winner(dataset, model, mask=False, study="", bias=False):
     except ValueError:
         return note(label, "no finished training run to test")
     name, flag = file_name(dataset, model, best, mask), (["--mask_overlay"] if mask else [])
+    path = model_file(dataset, model, best, mask)
     evaluate = ["evaluate.py", "--dataset", dataset, "--model", model, "--run", best] + flag + FOLDERS
     jobs = [(result_exists(f"{name}_test_summary.csv"), evaluate)]
     if bias:
@@ -135,6 +175,8 @@ def test_winner(dataset, model, mask=False, study="", bias=False):
     jobs.append((winner_tested(dataset, model, mask, study),
                  ["summarise_hparams.py", "--dataset", dataset, "--model", model, "--study", study, "--fill_test",
                   "--results", RES] + flag))
+    if not saved_ok(path) and not all(is_done() for is_done, _ in jobs):
+        return model_missing(f"{label} ({best})", path)
     ok = item(f"{label} ({best})", jobs)
     if ok and bias:                                            # show the bias report next to the plain test score
         table = pd.read_csv(RES / f"{name}_bias_from_val.csv").set_index("setting")
@@ -143,10 +185,16 @@ def test_winner(dataset, model, mask=False, study="", bias=False):
     return ok
 
 
+def seg_model_ok(run_):
+    """True if the run's model file is there and not empty, or if the run is already tested."""
+    return saved_ok(CK / f"{run_}_best.pt") or (RES / f"{run_}_test_summary.csv").exists()
+
+
 def seg_trained(run_):
-    """Part B has no early stop: training is finished when the history has every epoch."""
+    """Part B has no early stop: training is finished when the history has every epoch. Step 3 tests every
+    run, so the model file is needed too (unless the run is already tested)."""
     history = RES / f"{run_}_history.csv"
-    return lambda: history.exists() and len(pd.read_csv(history)) >= SEG_EPOCHS
+    return lambda: history.exists() and len(pd.read_csv(history)) >= SEG_EPOCHS and seg_model_ok(run_)
 
 
 # 1. The two earlier EfficientNet runs as table rows, then the HyperKvasir one gets its test numbers
@@ -186,7 +234,7 @@ def svm_rerun(dataset, mask=False):
 svm_rerun(HK, mask=True)
 masked_run, command = train_cnn(HK, "efficientnet", "light", LR["efficientnet"], 0.0, 0.2,
                                 EPOCHS["efficientnet"], PATIENCE["efficientnet"], mask=True)
-if item(f"hyperkvasir masked efficientnet: train ({masked_run})", [(trained(masked_run, HK, True), command)]):
+if item(f"hyperkvasir masked efficientnet: train ({masked_run})", [(trained(masked_run, HK, "efficientnet", True), command)]):
     test_winner(HK, "efficientnet", mask=True)
 
 # 3. Part B: both U-Nets, tested on the HyperKvasir test split and KvasirCapsule-SEG
@@ -203,7 +251,7 @@ for change in STUDY_CHANGES:
     s = {**STUDY_BASE, **change}                               # the base setting with one option changed
     study_run, command = train_cnn(KC, "efficientnet", s["aug"], s["lr"], s["wd"], s["dropout"],
                                    STUDY_EPOCHS_NOW, STUDY_PATIENCE)
-    study_done.append(item(f"kvasir_capsule study: train ({study_run})", [(trained(study_run, KC), command)]))
+    study_done.append(item(f"kvasir_capsule study: train ({study_run})", [(trained(study_run, KC, "efficientnet"), command)]))
 if all(study_done):
     test_winner(KC, "efficientnet")                            # among the study runs and the earlier _split2 run
 else:
@@ -215,8 +263,15 @@ def seg_epochs(epochs):
     return max(1, epochs // 30) if args.quick else epochs     # quick smoke test: 30 -> 1, 60 -> 2 epochs
 
 
-def seg_in_table(run_):
-    return lambda: (read_seg_table(RES)["run"] == run_).any()
+def seg_in_table(run_, model):
+    """Done if the run has its table row and, when it is its model's validation winner, its model file
+    (the same rule as trained() for Part A)."""
+    def check():
+        table = read_seg_table(RES)
+        if not (table["run"] == run_).any():
+            return False
+        return seg_model_ok(run_) or seg_winner(table, model)["run"] != run_
+    return check
 
 
 def seg_winner_tested(model):
@@ -232,17 +287,17 @@ for model, base in SEG_BASE.items():
     base_run = seg_run_name(model, base["loss"], base["lr"], base["batch_size"], seg_epochs(base["epochs"]))
     if model in dict(SEG_MODELS):                              # unet, unet_resnet34: the earlier run (step 3)
         runs_ok = [item(f"Part B study {model}: earlier run into the table ({base_run})",
-                        [(seg_in_table(base_run), ["seg_hparams.py", "--add", base_run, "--results", RES])])]
+                        [(seg_in_table(base_run, model), ["seg_hparams.py", "--add", base_run, "--results", RES])])]
     else:                                                      # unet_resnet50: no earlier run, train the base
         runs_ok = [item(f"Part B study {model}: train ({base_run})",
-                        [(seg_in_table(base_run),
+                        [(seg_in_table(base_run, model),
                           ["train_seg.py", "--model", model, "--loss", base["loss"], "--lr", base["lr"],
                            "--batch_size", base["batch_size"], "--epochs", seg_epochs(base["epochs"])] + FOLDERS)])]
     for change in SEG_CHANGES[model]:
         s = {**base, **change}                                 # the base setting with one option changed
         seg_study_run = seg_run_name(model, s["loss"], s["lr"], s["batch_size"], seg_epochs(s["epochs"]))
         runs_ok.append(item(f"Part B study {model}: train ({seg_study_run})",
-                            [(seg_in_table(seg_study_run),
+                            [(seg_in_table(seg_study_run, model),
                               ["train_seg.py", "--model", model, "--loss", s["loss"], "--lr", s["lr"],
                                "--batch_size", s["batch_size"], "--epochs", seg_epochs(s["epochs"])] + FOLDERS)]))
     if not all(runs_ok):
@@ -250,6 +305,9 @@ for model, base in SEG_BASE.items():
              f"{runs_ok.count(False)} run(s) not done; the winner is chosen only when all are done")
         continue
     best = seg_winner(read_seg_table(RES), model)["run"]
+    if not saved_ok(CK / f"{best}_best.pt") and not (RES / f"{best}_tta_comparison.csv").exists():
+        model_missing(f"Part B study {model}: test the validation winner ({best})", CK / f"{best}_best.pt")
+        continue
     if item(f"Part B study {model}: test the validation winner, plain and with flip averaging ({best})",
             [(result_exists(f"{best}_test_summary.csv"), ["evaluate_seg.py", "--run", best] + FOLDERS),
              (result_exists(f"{best}_tta_comparison.csv"), ["evaluate_seg.py", "--run", best, "--tta"] + FOLDERS),
@@ -262,9 +320,9 @@ for model, base in SEG_BASE.items():
 for dataset in [HK, KC]:
     for model in ["smallcnn", "resnet50"]:
         extra_run, command = train_cnn(dataset, model, "light", LR[model], 0.0, 0.2, EPOCHS[model], PATIENCE[model])
-        if item(f"{dataset} {model}: train ({extra_run})", [(trained(extra_run, dataset), command)]):
+        if item(f"{dataset} {model}: train ({extra_run})", [(trained(extra_run, dataset, model), command)]):
             test_winner(dataset, model)
-    if item(f"{dataset} cnnsvm: train", [(trained(CNNSVM_RUN, dataset), ["cnn_svm.py", "--dataset", dataset] + FOLDERS)]):
+    if item(f"{dataset} cnnsvm: train", [(trained(CNNSVM_RUN, dataset, "cnnsvm"), ["cnn_svm.py", "--dataset", dataset] + FOLDERS)]):
         test_winner(dataset, "cnnsvm")
 
 # 5b. Kvasir-Capsule study 2: one change at a time on ResNet50 (base = the step 5 run, which gets a second row
@@ -278,7 +336,7 @@ for change in [{}] + STUDY2_CHANGES:
                                     study=STUDY2, max_frames=s["max_frames"], mixup=s["mixup"],
                                     label_smoothing=s["label_smoothing"])
     label = "base, from step 5" if not change else "train"
-    ok = item(f"kvasir_capsule study 2: {label} ({study2_run})", [(trained(study2_run, KC, study=STUDY2), command)])
+    ok = item(f"kvasir_capsule study 2: {label} ({study2_run})", [(trained(study2_run, KC, s["model"], study=STUDY2), command)])
     study2_ok.setdefault(s["model"], []).append(ok)
 for model, oks in study2_ok.items():
     if all(oks):
@@ -296,7 +354,7 @@ for dataset, other in [(HK, KC), (KC, HK)]:
     for model in ["efficientnet", "smallcnn", "resnet50", "cnnsvm", "svm"]:
         label = f"Cross-dataset: {dataset} {model} tested on {other}"
         if model == "svm":
-            if not (CK / f"{file_name(dataset, 'svm', SVM_RUN)}.joblib").exists():
+            if not saved_ok(CK / f"{file_name(dataset, 'svm', SVM_RUN)}.joblib"):
                 note(label, "the SVM re-run (step 5c) is not done")
                 continue
             best = SVM_RUN
@@ -306,6 +364,9 @@ for dataset, other in [(HK, KC), (KC, HK)]:
                 continue
             best = winner(read_table(RES), dataset, False, model)["run"]
         name = file_name(dataset, model, best)
+        if not saved_ok(model_file(dataset, model, best)) and not (RES / f"cross_{name}_on_{other}_summary.csv").exists():
+            model_missing(f"{label} ({name})", model_file(dataset, model, best))
+            continue
         item(f"{label} ({name})", [(result_exists(f"cross_{name}_on_{other}_summary.csv"),
                                     ["cross_dataset.py", "--train_dataset", dataset, "--model", model, "--run", best]
                                     + FOLDERS)])

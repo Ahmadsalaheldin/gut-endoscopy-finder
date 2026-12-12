@@ -14,6 +14,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from data import ROOT, EndoscopyDataset, open_image, suffix
+from saving import check_saved
 
 
 def image_features(path, mask_overlay=False):
@@ -74,4 +75,5 @@ if __name__ == "__main__":
     # Step 4: train the final SVM with the best C (with probabilities, needed for ROC-AUC) and save it
     final = make_svm(best_c, probability=True).fit(x_train, train_set.labels)
     joblib.dump({"model": final, "classes": train_set.classes}, checkpoints / f"{name}.joblib")
+    check_saved(checkpoints / f"{name}.joblib")                # stops if Drive is full or the file was not saved
     print(f"Best C = {best_c}. SVM saved as {name}. Test it with evaluate.py --model svm --run {args.run}")
